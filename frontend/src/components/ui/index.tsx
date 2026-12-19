@@ -52,25 +52,27 @@ export function StatCard({
   tone?: 'green' | 'blue' | 'amber' | 'red' | 'slate';
 }) {
   const tones = {
-    green: 'bg-emerald-50 text-emerald-700 border-emerald-100',
-    blue: 'bg-sky-50 text-sky-700 border-sky-100',
-    amber: 'bg-amber-50 text-amber-700 border-amber-100',
-    red: 'bg-rose-50 text-rose-700 border-rose-100',
-    slate: 'bg-slate-100 text-slate-700 border-slate-200',
+    green: 'bg-[#a3e635] text-[#0c1116]',
+    blue: 'bg-white/10 text-[#a3e635]',
+    amber: 'bg-amber-400/20 text-amber-300',
+    red: 'bg-rose-500/20 text-rose-300',
+    slate: 'bg-white/10 text-slate-200',
   };
   return (
-    <Card className="p-5 flex items-start justify-between gap-3 hover:border-emerald-200 transition-colors">
+    <div className="bg-[#151b22] text-white border border-white/[0.06] rounded-[24px] p-5 flex items-start justify-between gap-3 shadow-sm">
       <div className="min-w-0">
-        <p className="text-xs font-medium uppercase tracking-wide text-slate-500 truncate">{label}</p>
-        <p className="mt-1.5 text-2xl font-bold tracking-tight text-slate-900 tabular-nums truncate">
+        <p className="text-[11px] font-medium uppercase tracking-wider text-slate-400 truncate">
+          {label}
+        </p>
+        <p className="mt-2 text-2xl font-semibold tracking-tight text-white tabular-nums truncate">
           {value}
         </p>
-        {hint && <p className="mt-1 text-xs text-slate-500 truncate">{hint}</p>}
+        {hint && <p className="mt-1 text-xs text-slate-400 truncate">{hint}</p>}
       </div>
-      <div className={`p-2.5 rounded-xl border shrink-0 ${tones[tone]}`}>
+      <div className={`p-2.5 rounded-2xl shrink-0 ${tones[tone]}`}>
         <Icon className="w-5 h-5" />
       </div>
-    </Card>
+    </div>
   );
 }
 
@@ -225,7 +227,7 @@ export function ConfirmDialog({
 export function LoadingState({ label = 'Loading data...' }: { label?: string }) {
   return (
     <div className="flex flex-col items-center justify-center py-16 text-slate-500">
-      <Loader2 className="w-7 h-7 animate-spin text-emerald-700 mb-2" />
+      <Loader2 className="w-7 h-7 animate-spin text-[#0c1116] mb-2" />
       <p className="text-sm">{label}</p>
     </div>
   );
@@ -294,13 +296,13 @@ export function InputField({
 }
 
 export const inputCls =
-  'w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-600/20 focus:border-emerald-600 transition-colors';
+  'w-full rounded-full border border-slate-200 bg-slate-50/70 px-4 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#a3e635]/50 focus:border-[#0c1116] transition-colors';
 
 export const btnPrimary =
-  'inline-flex items-center justify-center gap-1.5 rounded-lg bg-emerald-700 px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-emerald-800 disabled:opacity-60 transition-colors cursor-pointer';
+  'inline-flex items-center justify-center gap-1.5 rounded-full bg-[#a3e635] px-4 py-2 text-sm font-bold text-[#0c1116] shadow-sm hover:bg-[#bef264] disabled:opacity-60 transition-colors cursor-pointer';
 
 export const btnSecondary =
-  'inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-60 transition-colors cursor-pointer';
+  'inline-flex items-center justify-center gap-1.5 rounded-full border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-800 hover:bg-slate-100 disabled:opacity-60 transition-colors cursor-pointer';
 
 export const btnDanger =
-  'inline-flex items-center justify-center gap-1.5 rounded-lg bg-rose-600 px-3.5 py-2 text-sm font-medium text-white hover:bg-rose-700 disabled:opacity-60 transition-colors cursor-pointer';
+  'inline-flex items-center justify-center gap-1.5 rounded-full bg-rose-600 px-4 py-2 text-sm font-medium text-white hover:bg-rose-700 disabled:opacity-60 transition-colors cursor-pointer';

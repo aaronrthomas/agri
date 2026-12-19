@@ -1,0 +1,179 @@
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.operatorService = void 0;
+exports.calculateOperatorJobWage = calculateOperatorJobWage;
+const db_1 = require("../config/db");
+const enums_1 = require("../types/enums");
+const codeGenerator_1 = require("../utils/codeGenerator");
+const errors_1 = require("../utils/errors");
+const response_1 = require("../utils/response");
+const audit_service_1 = require("./audit.service");
+function calculateOperatorJobWage(params) {
+    if (params.wageType === enums_1.WageType.HOURLY) {
+        return (0, response_1.roundMoney)(Math.max(0, params.hoursWorked) * params.hourlyWage);
+    }
+    if (params.wageType === enums_1.WageType.DAILY) {
+        return (0, response_1.roundMoney)(params.dailyWage);
+    }
+    return 0;
+}
+exports.operatorService = {
+    async listOperators(params) {
+        const conds = [];
+        const values = [];
+        if (typeof params.employmentStatus === 'string') {
+            values.push(params.employmentStatus);
+            conds.push(`o.employment_status = $${values.length}`);
+        }
+        if (params.isAvailable === 'true' || params.isAvailable === 'false') {
+            values.push(params.isAvailable === 'true');
+            conds.push(`o.is_available = $${values.length}`);
+        }
+        const where = conds.length ? `WHERE ${conds.join(' AND ')}` : '';
+        const res = await (0, db_1.query)(`SELECT o.id, o.operator_code AS "operatorCode", o.user_id AS "userId", o.full_name AS "fullName",
+              o.mobile_number AS "mobileNumber", o.address, o.license_number AS "licenseNumber",
+              o.employment_status AS "employmentStatus", o.wage_type AS "wageType",
+              o.base_salary AS "baseSalary", o.hourly_wage AS "hourlyWage", o.daily_wage AS "dailyWage",
+              o.is_available AS "isAvailable", o.joining_date AS "joiningDate",
+              CASE WHEN e.id IS NOT NULL THEN json_build_object('id', e.id, 'equipmentCode', e.equipment_code, 'name', e.name, 'status', e.status) ELSE NULL END AS "defaultEquipment",
+              (SELECT COUNT(*)::int FROM jobs j WHERE j.operator_id = o.id) AS "jobsCount"
+       FROM operators o
+       LEFT JOIN equipment e ON e.id = o.default_equipment_id
+       ${where}
+       ORDER BY o.operator_code ASC`, values);
+        return res.rows;
+    },
+    async getOperatorById(id) {
+        const op = await (0, db_1.queryOne)('SELECT * FROM operators WHERE id = $1', [id]);
+        if (!op)
+            throw new errors_1.NotFoundError('Operator not found');
+        const [logs, payments] = await Promise.all([
+            (0, db_1.query)('SELECT * FROM operator_work_logs WHERE operator_id = $1 ORDER BY work_date DESC LIMIT 30', [id]),
+            (0, db_1.query)('SELECT * FROM operator_payments WHERE operator_id = $1 ORDER BY period_end DESC LIMIT 12', [id]),
+        ]);
+        return { ...op, workLogs: logs.rows, operatorPayments: payments.rows };
+    },
+    async createOperator(data, actorId) {
+        const op = await (0, db_1.withTransaction)(async (client) => {
+            const code = data.operatorCode || (await (0, codeGenerator_1.generateDocumentCode)(client, 'OP'));
+            return (0, db_1.queryOne)(`INSERT INTO operators (
+           operator_code, user_id, full_name, mobile_number, address, license_number,
+           employment_status, wage_type, base_salary, hourly_wage, daily_wage, default_equipment_id, is_available
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+         RETURNING id, operator_code AS "operatorCode", full_name AS "fullName", wage_type AS "wageType",
+                   employment_status AS "employmentStatus", is_available AS "isAvailable"`, [
+                code, data.userId ?? null, data.fullName, data.mobileNumber, data.address ?? null,
+                data.licenseNumber ?? null, data.employmentStatus ?? 'ACTIVE', data.wageType ?? 'MONTHLY_SALARY',
+                data.baseSalary ?? 0, data.hourlyWage ?? 0, data.dailyWage ?? 0, data.defaultEquipmentId ?? null,
+                data.isAvailable ?? true,
+            ], client);
+        });
+        await audit_service_1.auditService.log({ userId: actorId, action: 'CREATE_OPERATOR', entityType: 'OPERATOR', entityId: op?.id, newValues: op });
+        return op;
+    },
+    async updateOperator(id, data, actorId) {
+        const existing = await (0, db_1.queryOne)('SELECT * FROM operators WHERE id = $1', [id]);
+        if (!existing)
+            throw new errors_1.NotFoundError('Operator not found');
+        const updated = await (0, db_1.queryOne)(`UPDATE operators
+       SET full_name = COALESCE($1, full_name),
+           mobile_number = COALESCE($2, mobile_number),
+           address = COALESCE($3, address),
+           license_number = COALESCE($4, license_number),
+           employment_status = COALESCE($5, employment_status),
+           wage_type = COALESCE($6, wage_type),
+           base_salary = COALESCE($7, base_salary),
+           hourly_wage = COALESCE($8, hourly_wage),
+           daily_wage = COALESCE($9, daily_wage),
+           default_equipment_id = COALESCE($10, default_equipment_id),
+           is_available = COALESCE($11, is_available),
+           updated_at = NOW()
+       WHERE id = $12
+       RETURNING id, operator_code AS "operatorCode", full_name AS "fullName",
+                 employment_status AS "employmentStatus", is_available AS "isAvailable"`, [
+            data.fullName ?? null, data.mobileNumber ?? null, data.address ?? null, data.licenseNumber ?? null,
+            data.employmentStatus ?? null, data.wageType ?? null, data.baseSalary ?? null,
+            data.hourlyWage ?? null, data.dailyWage ?? null, data.defaultEquipmentId ?? null,
+            data.isAvailable ?? null, id,
+        ]);
+        await audit_service_1.auditService.log({
+            userId: actorId,
+            action: 'UPDATE_OPERATOR',
+            entityType: 'OPERATOR',
+            entityId: id,
+            oldValues: { employmentStatus: existing.employment_status, isAvailable: existing.is_available },
+            newValues: { employmentStatus: updated?.employmentStatus, isAvailable: updated?.isAvailable },
+        });
+        return updated;
+    },
+    async getOperatorJobHistory(id) {
+        const op = await (0, db_1.queryOne)('SELECT id FROM operators WHERE id = $1', [id]);
+        if (!op)
+            throw new errors_1.NotFoundError('Operator not found');
+        const res = await (0, db_1.query)(`SELECT j.*, b.booking_code AS "bookingCode", f.full_name AS "farmerName", v.name AS "villageName",
+              e.equipment_code AS "equipmentCode", e.name AS "equipmentName",
+              jm.total_operating_hours AS "totalOperatingHours", owl.calculated_wage AS "calculatedWage"
+       FROM jobs j
+       JOIN bookings b ON b.id = j.booking_id
+       JOIN farmers f ON f.id = b.farmer_id
+       JOIN villages v ON v.id = b.village_id
+       JOIN equipment e ON e.id = j.equipment_id
+       LEFT JOIN job_measurements jm ON jm.job_id = j.id
+       LEFT JOIN operator_work_logs owl ON owl.job_id = j.id
+       WHERE j.operator_id = $1 ORDER BY j.created_at DESC`, [id]);
+        return res.rows;
+    },
+    async createOperatorPayment(data, actorId) {
+        const start = new Date(data.periodStart);
+        const end = new Date(data.periodEnd);
+        if (end < start)
+            throw new errors_1.BadRequestError('periodEnd must be on or after periodStart');
+        const op = await (0, db_1.queryOne)('SELECT * FROM operators WHERE id = $1', [data.operatorId]);
+        if (!op)
+            throw new errors_1.NotFoundError('Operator not found');
+        return (0, db_1.withTransaction)(async (client) => {
+            const logsRes = await (0, db_1.query)(`SELECT id, hours_worked, calculated_wage FROM operator_work_logs
+         WHERE operator_id = $1 AND is_settled = false AND work_date >= $2 AND work_date <= $3`, [data.operatorId, start, end], client);
+            const logs = logsRes.rows;
+            const totalHours = (0, response_1.roundMoney)(logs.reduce((a, l) => a + (0, response_1.toNum)(l.hours_worked), 0));
+            const baseAmount = op.wage_type === enums_1.WageType.MONTHLY_SALARY
+                ? (0, response_1.roundMoney)((0, response_1.toNum)(op.base_salary))
+                : (0, response_1.roundMoney)(logs.reduce((a, l) => a + (0, response_1.toNum)(l.calculated_wage), 0));
+            const netAmount = (0, response_1.roundMoney)(Math.max(0, baseAmount + data.bonusAmount - data.deductionAmount));
+            const paymentCode = await (0, codeGenerator_1.generateDocumentCode)(client, 'OPAY');
+            const payment = await (0, db_1.queryOne)(`INSERT INTO operator_payments (
+           payment_code, operator_id, period_start, period_end, total_hours, base_amount,
+           bonus_amount, deduction_amount, net_amount, payment_method, transaction_ref,
+           status, paid_at, processed_by_id, remarks
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
+         RETURNING *`, [
+                paymentCode, data.operatorId, start, end, totalHours, baseAmount,
+                data.bonusAmount, data.deductionAmount, netAmount, data.paymentMethod,
+                data.transactionRef ?? null,
+                data.markPaid ? enums_1.OperatorPaymentStatus.PAID : enums_1.OperatorPaymentStatus.PENDING,
+                data.markPaid ? new Date() : null, actorId, data.remarks ?? null,
+            ], client);
+            if (logs.length > 0 && data.markPaid) {
+                await (0, db_1.query)(`UPDATE operator_work_logs SET is_settled = true, operator_payment_id = $1, updated_at = NOW()
+           WHERE id = ANY($2::uuid[])`, [payment.id, logs.map((l) => l.id)], client);
+            }
+            await audit_service_1.auditService.log({ userId: actorId, action: 'CREATE_OPERATOR_PAYMENT', entityType: 'OPERATOR_PAYMENT', entityId: payment.id, newValues: { netAmount, totalHours } }, client);
+            return payment;
+        });
+    },
+    async getOperatorPaymentReport(params) {
+        const conds = [];
+        const values = [];
+        if (params.startDate && params.endDate) {
+            values.push(new Date(params.startDate), new Date(params.endDate));
+            conds.push(`p.period_start >= $1 AND p.period_end <= $2`);
+        }
+        const where = conds.length ? `WHERE ${conds.join(' AND ')}` : '';
+        const res = await (0, db_1.query)(`SELECT p.*, o.operator_code AS "operatorCode", o.full_name AS "fullName", o.wage_type AS "wageType"
+       FROM operator_payments p JOIN operators o ON o.id = p.operator_id
+       ${where} ORDER BY p.created_at DESC`, values);
+        const totalPaid = (0, response_1.roundMoney)(res.rows.filter((p) => p.status === 'PAID').reduce((a, p) => a + (0, response_1.toNum)(p.net_amount), 0));
+        return { totalPaid, count: res.rows.length, payments: res.rows };
+    },
+};
+//# sourceMappingURL=operator.service.js.map
