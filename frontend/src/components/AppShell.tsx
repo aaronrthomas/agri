@@ -174,7 +174,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#181f26] border border-white/10 text-xs font-medium text-slate-200 hover:bg-white/10 transition-colors"
             >
               <ExternalLink className="w-3.5 h-3.5 text-[#a3e635]" />
-              Customer
+              <span className="xl:hidden min-[84rem]:inline">Customer</span>
             </Link>
             {isManager && (
               <Link
