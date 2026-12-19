@@ -146,6 +146,10 @@ npm start
 > - `manager` (MANAGER)
 > - `operator1` (OPERATOR)
 > - `accountant` (ACCOUNTANT)
+> - `vikram` (MANAGER) and `pooja` (ACCOUNTANT), added with the demo data
+>
+> The seed also loads demo data: 100 farmers with six months of bookings, jobs, invoices and payments.
+> It is skipped if the database already has its own farmers or bookings. Set `SEED_DEMO_DATA=false` to leave it out.
 >
 > **Rotate these passwords immediately after first login.**
 

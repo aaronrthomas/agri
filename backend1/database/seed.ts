@@ -1,6 +1,12 @@
+import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
 import dotenv from 'dotenv';
+import { PoolClient } from 'pg';
 import { createPool } from '../src/config/createPool';
+import { calculateJobBilling, calculateToolReturnCharges } from '../src/services/billing-calculator';
+import { BillingUnit } from '../src/types/enums';
+import { getSeasonFromDate } from '../src/utils/date';
+import { roundMoney } from '../src/utils/response';
 
 dotenv.config();
 
@@ -400,6 +406,13 @@ async function seed() {
       [eqMap.get('CH-002'), userMap.get('admin')],
     );
 
+    // 13. Demo data, then move the code counters past every seeded code
+    await syncDocumentCounters(client);
+    if (process.env.SEED_DEMO_DATA !== 'false') {
+      await seedDemoData(client, passwordHash);
+      await syncDocumentCounters(client);
+    }
+
     await client.query('COMMIT');
     console.log('Seed completed successfully.');
     console.log(`Initial login accounts (password: ${seedPassword}): admin / manager / operator1 / accountant`);
@@ -412,6 +425,586 @@ async function seed() {
     client.release();
     await pool.end();
   }
+}
+
+type Row = Record<string, unknown>;
+
+/** Inserts all rows in one statement. Every row must have the same keys. */
+async function insertRows(client: PoolClient, table: string, rows: Row[], onConflict = '') {
+  if (!rows.length) return;
+  const columns = Object.keys(rows[0]).join(', ');
+  // Same format node-postgres uses for Date parameters: local wall-clock time
+  const toLocal = (d: Date) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, -1);
+  const json = JSON.stringify(
+    rows.map((row) =>
+      Object.fromEntries(Object.entries(row).map(([k, v]) => [k, v instanceof Date ? toLocal(v) : v])),
+    ),
+  );
+  await client.query(
+    `INSERT INTO ${table} (${columns})
+     SELECT ${columns} FROM jsonb_populate_recordset(NULL::${table}, $1::jsonb) ${onConflict}`,
+    [json],
+  );
+}
+
+const CODED_TABLES = [
+  ['FRM', 'farmers', 'farmer_code'],
+  ['FLD', 'fields', 'field_code'],
+  ['BKG', 'bookings', 'booking_code'],
+  ['JOB', 'jobs', 'job_code'],
+  ['INV', 'invoices', 'invoice_number'],
+  ['PAY', 'payments', 'payment_code'],
+  ['TRL', 'tool_rentals', 'rental_code'],
+  ['FUL', 'fuel_records', 'fuel_code'],
+  ['MNT', 'maintenance_records', 'maintenance_code'],
+  ['SUB', 'subsidy_claims', 'claim_code'],
+];
+
+/** Without this, the first record created in the app reuses a seeded code and is rejected. */
+async function syncDocumentCounters(client: PoolClient) {
+  const year = new Date().getFullYear();
+  for (const [prefix, table, column] of CODED_TABLES) {
+    await client.query(
+      `INSERT INTO document_sequences (prefix, year, last_value)
+       SELECT $1, $2::int, MAX(SPLIT_PART(${column}, '-', 3)::int) FROM ${table}
+       WHERE ${column} LIKE $3 HAVING COUNT(*) > 0
+       ON CONFLICT (prefix) DO UPDATE
+         SET last_value = CASE
+               WHEN document_sequences.year = EXCLUDED.year
+                 THEN GREATEST(document_sequences.last_value, EXCLUDED.last_value)
+               ELSE EXCLUDED.last_value
+             END,
+             year = EXCLUDED.year`,
+      [prefix, year, `${prefix}-${year}-%`],
+    );
+  }
+}
+
+const FIRST_NAMES = [
+  'Rajesh', 'Suresh', 'Mahesh', 'Kailash', 'Dinesh', 'Anil', 'Sunita', 'Harish',
+  'Ramesh', 'Mukesh', 'Kamlesh', 'Prakash', 'Vikram', 'Santosh', 'Mohan', 'Gopal',
+  'Devendra', 'Ashok', 'Rakesh', 'Naresh', 'Yogesh', 'Bhupendra', 'Jitendra', 'Hemant',
+  'Savita', 'Rekha', 'Kavita', 'Geeta', 'Nirmala', 'Laxmi', 'Manoj', 'Deepak',
+];
+const LAST_NAMES = [
+  'Verma', 'Choudhary', 'Patidar', 'Rathore', 'Malviya', 'Solanki', 'Joshi', 'Yadav',
+  'Parmar', 'Thakur', 'Prajapati', 'Sharma', 'Patel', 'Tiwari', 'Chauhan', 'Panwar',
+];
+const DEMO_VILLAGES = [
+  'Sanwer', 'Depalpur', 'Mhow', 'Hatod', 'Kshipra', 'Betma', 'Rau', 'Manglia',
+  'Kampel', 'Gautampura', 'Simrol', 'Khudel', 'Dakachya', 'Palda', 'Lasudia',
+];
+const CROPS = ['Wheat', 'Soybean', 'Gram', 'Potato', 'Onion', 'Garlic', 'Maize', 'Mustard'];
+const PLOT_PREFIXES = ['North', 'South', 'East', 'West', 'Canal', 'Wellside', 'Highway', 'River'];
+
+const DEMO_OPERATORS: Array<[string, string, string, boolean]> = [
+  ['OP-005', 'Mohan Verma', '9893012002', true],
+  ['OP-006', 'Santosh Chauhan', '9893012003', true],
+  ['OP-007', 'Deepak Parmar', '9893012004', true],
+  ['OP-008', 'Sanjay Patidar', '9893012005', true],
+  ['OP-009', 'Karan Solanki', '9893012006', true],
+  ['OP-010', 'Gopal Thakur', '9893012010', false],
+];
+
+const DEMO_TOOLS: Array<[string, string, string]> = [
+  ['ST-005', 'Manual Seed Broadcaster', 'Hand-crank fertilizer and seed spreader'],
+  ['ST-006', 'Soil Moisture Meter', 'Digital probe meter'],
+  ['ST-007', 'Submersible Dewatering Pump', 'Portable 2HP field pump'],
+  ['ST-008', 'Grain Moisture Tester', 'Digital mandi moisture meter'],
+  ['ST-009', 'Pruning Saw & Lopper Kit', 'Orchard pruning set'],
+  ['ST-010', 'Laser Land Leveler Receiver', 'Spare field tripod receiver'],
+  ['ST-011', 'Tarpaulin Harvest Sheet 24x18', 'Waterproof grain cover'],
+];
+
+// name, stock, reorder level, category, unit, unit cost (INR)
+const DEMO_PARTS: Array<[string, number, number, string, string, number]> = [
+  ['Rotavator L-Blades (Set of 6)', 3, 8, 'Tillage', 'SET', 1850],
+  ['Hydraulic Filter 15W40', 2, 5, 'Filters', 'PCS', 750],
+  ['Engine Oil 15W-40 (5L)', 14, 6, 'Lubricants', 'CAN', 1950],
+  ['Combine Cutter Section', 4, 10, 'Harvester', 'PCS', 420],
+  ['V-Belt B-68', 12, 4, 'Belts', 'PCS', 350],
+  ['Seed Drill Metering Tube', 9, 4, 'Seed Drill', 'PCS', 280],
+  ['Fuel Water Separator Filter', 2, 6, 'Filters', 'PCS', 620],
+  ['Air Filter Outer Element', 7, 4, 'Filters', 'PCS', 890],
+  ['Clutch Plate Assembly 11"', 1, 3, 'Transmission', 'PCS', 4200],
+  ['Grease Cartridge 400g', 22, 8, 'Lubricants', 'TUBE', 180],
+  ['Harvester Finger Guard', 11, 5, 'Harvester', 'PCS', 540],
+  ['PTO Universal Joint Cross', 6, 3, 'Driveline', 'PCS', 1250],
+  ['Coolant Premix (5L)', 8, 4, 'Lubricants', 'CAN', 950],
+  ['Tyre Valve Stem Heavy Duty', 16, 6, 'Tyres', 'PCS', 120],
+  ['Alternator Drive Belt', 5, 3, 'Belts', 'PCS', 410],
+];
+
+/**
+ * 100 farmers with six months of bookings, jobs, invoices, payments, fuel and maintenance.
+ * Skipped once the database holds anything beyond the two sample farmers.
+ * Set SEED_DEMO_DATA=false to leave it out.
+ */
+async function seedDemoData(client: PoolClient, passwordHash: string) {
+  const existing = await client.query(
+    `SELECT 1 FROM farmers WHERE farmer_code NOT IN ('FRM-2026-0001', 'FRM-2026-0002')
+     UNION ALL SELECT 1 FROM bookings UNION ALL SELECT 1 FROM tool_rentals LIMIT 1`,
+  );
+  if (existing.rowCount) {
+    console.log('Demo data skipped: the database already has farmers, bookings or rentals.');
+    return;
+  }
+
+  const id = (): string => crypto.randomUUID();
+  const now = new Date();
+  const year = now.getFullYear();
+  const sequences = await client.query('SELECT prefix, last_value FROM document_sequences WHERE year = $1', [year]);
+  const counters = new Map<string, number>(sequences.rows.map((r) => [r.prefix, r.last_value]));
+  const nextCode = (prefix: string) => {
+    const next = (counters.get(prefix) ?? 0) + 1;
+    counters.set(prefix, next);
+    return `${prefix}-${year}-${String(next).padStart(4, '0')}`;
+  };
+  const at = (dayOffset: number, hour: number) =>
+    new Date(year, now.getMonth(), now.getDate() + dayOffset, hour);
+  const addDays = (d: Date, days: number) => new Date(d.getTime() + days * 86400000);
+
+  // Staff logins
+  await client.query(
+    `INSERT INTO users (role_id, full_name, username, email, mobile_number, password_hash, language)
+     SELECT r.id, u.full_name, u.username, u.email, u.mobile, $1, 'HI'
+     FROM (VALUES ('MANAGER', 'Vikram Patel', 'vikram', 'manager@dhartiagri.in', '9800000005'),
+                  ('ACCOUNTANT', 'Pooja Sharma', 'pooja', 'staff@dhartiagri.in', '9800000006'))
+          AS u(role, full_name, username, email, mobile)
+     JOIN roles r ON r.name::text = u.role
+     ON CONFLICT DO NOTHING`,
+    [passwordHash],
+  );
+  const adminId = (await client.query(`SELECT id FROM users WHERE username = 'admin'`)).rows[0].id;
+
+  // Villages, farmers and fields
+  await insertRows(
+    client, 'villages',
+    DEMO_VILLAGES.map((name) => ({
+      name, district: 'Indore', state: 'Madhya Pradesh', bigha_to_acre_factor: 0.62,
+    })),
+    'ON CONFLICT DO NOTHING',
+  );
+  const villageIds = new Map<string, string>(
+    (await client.query(`SELECT id, name FROM villages WHERE district = 'Indore'`)).rows.map((v) => [v.name, v.id]),
+  );
+  const villageName = (i: number) => DEMO_VILLAGES[(i % 100) % DEMO_VILLAGES.length];
+
+  const farmers = Array.from({ length: 100 }, (_, i) => {
+    let notes: string | null = null;
+    if (i % 5 === 0) notes = 'Group booking member';
+    else if (i % 4 === 0) notes = 'Pays via UPI after harvest';
+    else if (i % 3 === 0) notes = 'Prefers morning slots';
+    return {
+      id: id(), farmer_code: nextCode('FRM'),
+      full_name: `${FIRST_NAMES[i % FIRST_NAMES.length]} ${LAST_NAMES[Math.floor(i / FIRST_NAMES.length)]}`,
+      mobile_number: String(9826000001 + i), village_id: villageIds.get(villageName(i))!,
+      registration_date: at(-170, 10), outstanding_balance: 0, notes,
+    };
+  });
+
+  const fields = farmers.flatMap((farmer, i) =>
+    Array.from({ length: i % 4 === 0 ? 2 : 1 }, (_, p) => {
+      const crop = CROPS[(i + p * 3) % CROPS.length];
+      const area = roundMoney(2.25 + ((i * 7 + p * 3) % 16) * 0.85);
+      return {
+        id: id(), field_code: nextCode('FLD'), farmer_id: farmer.id, village_id: farmer.village_id,
+        name: `${PLOT_PREFIXES[(i + p) % PLOT_PREFIXES.length]} Plot ${p + 1}`,
+        area_acres: area, original_input_value: area, original_input_unit: 'ACRE',
+        crop_type: ['Wheat', 'Soybean'].includes(crop) ? crop.toUpperCase() : 'OTHERS',
+        location_notes: `Crop: ${crop}`,
+      };
+    }),
+  );
+
+  // Operators, small tools and spare parts
+  await insertRows(
+    client, 'operators',
+    DEMO_OPERATORS.map(([operator_code, full_name, mobile_number, active]) => ({
+      operator_code, full_name, mobile_number, wage_type: 'HOURLY', hourly_wage: 120,
+      employment_status: active ? 'ACTIVE' : 'INACTIVE', is_available: active,
+    })),
+    'ON CONFLICT DO NOTHING',
+  );
+  const toolCategory = (await client.query(`SELECT id FROM equipment_categories WHERE code = 'SMALL_TOOL'`)).rows[0].id;
+  await insertRows(
+    client, 'equipment',
+    DEMO_TOOLS.map(([equipment_code, name, notes]) => ({
+      equipment_code, name, notes, category_id: toolCategory, default_deposit_amt: 1000,
+    })),
+    'ON CONFLICT DO NOTHING',
+  );
+  const parts = DEMO_PARTS.map(([name, current_stock, min_stock_level, category, unit, unit_cost], i) => ({
+    id: id(), part_code: `SP-${101 + i}`, name, category, unit, current_stock, min_stock_level, unit_cost,
+  }));
+  await insertRows(client, 'spare_parts', parts);
+
+  const operators = (
+    await client.query(
+      `SELECT id, wage_type, hourly_wage::float, daily_wage::float FROM operators
+       WHERE employment_status = 'ACTIVE' ORDER BY operator_code LIMIT 9`,
+    )
+  ).rows;
+
+  // Machines with the default rate for their category
+  const equipmentRows = (
+    await client.query(
+      `SELECT e.id, e.equipment_code AS code, e.name, e.hour_meter_reading::float AS meter,
+              rs.id AS service_id, rs.name AS service_name, rc.billing_unit AS unit, rc.rate_amount::float AS rate
+       FROM equipment e
+       LEFT JOIN rental_services rs ON rs.equipment_category_id = e.category_id
+       LEFT JOIN rate_cards rc ON rc.rental_service_id = rs.id AND rc.farmer_group_id IS NULL AND rc.is_active`,
+    )
+  ).rows;
+  const equipment = new Map<string, any>(equipmentRows.map((e) => [e.code, e]));
+  const machines = [
+    'TR-001', 'TR-002', 'TR-004', 'SD-001', 'SD-002', 'SD-003', 'CH-001', 'CH-002', 'SR-001', 'SR-002',
+  ].map((code) => equipment.get(code));
+  const brokenTractor = equipment.get('TR-003');
+
+  const bookings: Row[] = [];
+  const allocations: Row[] = [];
+  const jobs: Row[] = [];
+  const measurements: Row[] = [];
+  const confirmations: Row[] = [];
+  const workLogs: Row[] = [];
+  const fuelRecords: Row[] = [];
+  const rentals: Row[] = [];
+  const invoices: Row[] = [];
+  const invoiceItems: Row[] = [];
+  const payments: Row[] = [];
+  const ledger: Array<{
+    farmer_id: string; entry_type: string; invoice_id: string; payment_id: string | null;
+    debit_amount: number; credit_amount: number; entry_date: Date; description: string; created_by_id: string;
+  }> = [];
+
+  const addBooking = (
+    farmerIndex: number, machine: any, start: Date, end: Date, status: string, note: string, fieldIndex = 0,
+  ) => {
+    const farmer = farmers[farmerIndex % farmers.length];
+    const farmerFields = fields.filter((f) => f.farmer_id === farmer.id);
+    const field = farmerFields[fieldIndex % farmerFields.length];
+    const cancelled = status === 'CANCELLED';
+    const created = addDays(start < now ? start : now, -3);
+    const booking = {
+      id: id(), booking_code: nextCode('BKG'), farmer_id: farmer.id, field_id: field.id,
+      village_id: field.village_id, rental_service_id: machine.service_id, requested_equipment_id: machine.id,
+      required_date: start, preferred_start_time: start, preferred_end_time: end,
+      estimated_duration_mins: (end.getTime() - start.getTime()) / 60000,
+      field_area_acres: field.area_acres, crop_type: field.crop_type, season: getSeasonFromDate(start),
+      billing_unit: machine.unit, agreed_rate: machine.rate, status, special_instructions: note,
+      cancellation_reason: cancelled ? note : null, cancelled_at: cancelled ? start : null,
+      created_by_id: adminId, created_at: created, updated_at: end < now ? end : created,
+    };
+    bookings.push(booking);
+    return { booking, farmer, field };
+  };
+
+  const addJob = (
+    bookingId: string, machine: any, operator: any, start: Date, end: Date, status: string,
+    remarks: string | null = null, downtime = 0,
+  ) => {
+    const ended = status === 'COMPLETED' || status === 'SUBMITTED';
+    const allocation = {
+      id: id(), booking_id: bookingId, equipment_id: machine.id, operator_id: operator.id,
+      scheduled_start: start, scheduled_end: end, travel_buffer_before_mins: 20, travel_buffer_after_mins: 20,
+      blocked_start: new Date(start.getTime() - 20 * 60000), blocked_end: new Date(end.getTime() + 20 * 60000),
+      status: ended ? 'COMPLETED' : 'ACTIVE', created_by_id: adminId,
+    };
+    const job = {
+      id: id(), job_code: nextCode('JOB'), booking_id: bookingId, allocation_id: allocation.id,
+      equipment_id: machine.id, operator_id: operator.id, status,
+      actual_start_time: status === 'ASSIGNED' ? null : start, actual_end_time: ended ? end : null,
+      submitted_at: ended ? end : null, completed_at: status === 'COMPLETED' ? end : null,
+      downtime_minutes: downtime, downtime_reason: downtime ? 'Short machine stoppage' : null,
+      operator_remarks: remarks, ready_for_billing: ended,
+    };
+    allocations.push(allocation);
+    jobs.push(job);
+    return job;
+  };
+
+  const addInvoice = (
+    details: Row & { farmer_id: string; invoice_date: Date; total_amount: number }, paid: number,
+  ) => {
+    const outstanding = roundMoney(details.total_amount - paid);
+    const invoice = {
+      ...details, id: id(), invoice_number: nextCode('INV'), due_date: addDays(details.invoice_date, 15),
+      amount_paid: paid, outstanding_balance: outstanding,
+      status: outstanding === 0 ? 'PAID' : paid > 0 ? 'PARTIALLY_PAID' : 'ISSUED', created_by_id: adminId,
+    };
+    invoices.push(invoice);
+    if (details.total_amount > 0) {
+      ledger.push({
+        farmer_id: details.farmer_id, entry_type: 'INVOICE_DEBIT', invoice_id: invoice.id, payment_id: null,
+        debit_amount: details.total_amount, credit_amount: 0, entry_date: details.invoice_date,
+        description: `Invoice ${invoice.invoice_number}`, created_by_id: adminId,
+      });
+    }
+    return invoice;
+  };
+
+  // 80 finished jobs, one every second day. The last 5 still wait for the farmer's confirmation.
+  const methods = ['UPI', 'CASH', 'ADJUSTMENT'];
+  for (let i = 0; i < 80; i++) {
+    const machine = machines[i % machines.length];
+    const operator = operators[i % operators.length];
+    const start = at(-(165 - i * 2), 7);
+    const end = at(-(165 - i * 2), 14);
+    const confirmed = i < 75;
+    const { booking, farmer, field } = addBooking(
+      i, machine, start, end, confirmed ? 'COMPLETED' : 'IN_PROGRESS',
+      `Scheduled ${machine.service_name} job for ${villageName(i)}`, i,
+    );
+    const job = addJob(
+      booking.id, machine, operator, start, end, confirmed ? 'COMPLETED' : 'SUBMITTED',
+      confirmed ? 'Work verified on field' : 'Awaiting farmer confirmation', i % 6 === 0 ? 30 : 0,
+    );
+
+    const hours = 4 + (i % 5) * 0.5;
+    const startMeter = machine.meter;
+    machine.meter = roundMoney(startMeter + hours);
+    measurements.push({
+      job_id: job.id, start_hour_meter: startMeter, end_hour_meter: machine.meter,
+      total_operating_hours: hours, billable_hours: hours,
+      completed_area_acres: field.area_acres, billable_acres: field.area_acres,
+      original_area_input: field.area_acres, original_area_unit: 'ACRE', recorded_at: end,
+    });
+    let wage = 0;
+    if (operator.wage_type === 'HOURLY') wage = roundMoney(hours * operator.hourly_wage);
+    if (operator.wage_type === 'DAILY') wage = operator.daily_wage;
+    workLogs.push({
+      operator_id: operator.id, job_id: job.id, work_date: end, hours_worked: hours,
+      calculated_wage: wage, remarks: `Auto-logged from job ${job.job_code}`,
+    });
+    if (confirmed) {
+      confirmations.push({ job_id: job.id, farmer_id: farmer.id, status: 'APPROVED', confirmed_at: end });
+    }
+    if (i % 2 === 0) {
+      const litres = 18 + (i % 7) * 6.5;
+      fuelRecords.push({
+        fuel_code: nextCode('FUL'), equipment_id: machine.id, job_id: job.id, operator_id: operator.id,
+        refill_date: start, quantity_liters: litres, rate_per_liter: 95, total_cost: roundMoney(litres * 95),
+        meter_reading: startMeter, supplier_name: i % 4 === 0 ? 'Indore HP Pump' : 'Field diesel can',
+      });
+    }
+
+    // Jobs 68-74 are confirmed but not billed yet
+    if (i >= 68) continue;
+    const bill = calculateJobBilling({
+      billingUnit: machine.unit as BillingUnit, agreedRate: machine.rate,
+      startHourMeter: startMeter, endHourMeter: machine.meter, completedAreaAcres: field.area_acres,
+      discountAmount: i % 10 === 0 ? 500 : 0,
+    });
+    // 65% paid, 20% half paid, 15% unpaid
+    const bucket = i % 20;
+    const paid = bucket < 13 ? bill.totalAmount : bucket < 17 ? roundMoney(bill.totalAmount / 2) : 0;
+    const invoice = addInvoice(
+      {
+        source_type: 'JOB', farmer_id: farmer.id, booking_id: booking.id, job_id: job.id, tool_rental_id: null,
+        invoice_date: end, field_area_acres: field.area_acres, total_operating_hours: hours,
+        applied_rate: machine.rate, billing_unit: machine.unit, rental_amount: bill.rentalAmount,
+        additional_charges: 0, discount_amount: bill.discountAmount, deposit_adjustment: 0,
+        total_amount: bill.totalAmount,
+      },
+      paid,
+    );
+    invoiceItems.push({
+      invoice_id: invoice.id, description: `${machine.service_name} (${machine.code})`, item_type: 'RENTAL',
+      quantity: bill.billableQuantity, unit: bill.unitLabel, unit_rate: machine.rate, amount: bill.rentalAmount,
+    });
+    if (paid > 0) {
+      const method = methods[(bucket < 13 ? i : i + 1) % methods.length];
+      const payment = {
+        id: id(), payment_code: nextCode('PAY'), farmer_id: farmer.id, invoice_id: invoice.id, amount_paid: paid,
+        payment_method: method, transaction_ref: `REF-${invoice.invoice_number}`,
+        payment_date: end, recorded_by_id: adminId,
+      };
+      payments.push(payment);
+      ledger.push({
+        farmer_id: farmer.id, entry_type: 'PAYMENT_CREDIT', invoice_id: invoice.id, payment_id: payment.id,
+        debit_amount: 0, credit_amount: paid, entry_date: end,
+        description: `Payment ${payment.payment_code} received via ${method} for ${invoice.invoice_number}`,
+        created_by_id: adminId,
+      });
+    }
+  }
+
+  // 2 running today, 10 scheduled over the next 10 days, 2 stuck on the broken tractor
+  for (let i = 0; i < 2; i++) {
+    const [start, end] = [at(0, 7), at(0, 19)];
+    const { booking } = addBooking(80 + i, machines[i], start, end, 'IN_PROGRESS', 'Field work actively running');
+    const job = addJob(booking.id, machines[i], operators[i], start, end, 'IN_PROGRESS');
+    measurements.push({
+      job_id: job.id, start_hour_meter: machines[i].meter, end_hour_meter: null,
+      total_operating_hours: 0, billable_hours: 0, completed_area_acres: 0, billable_acres: 0,
+      original_area_input: null, original_area_unit: null, recorded_at: start,
+    });
+  }
+  for (let i = 0; i < 10; i++) {
+    const machine = machines[(i + 2) % machines.length];
+    const [start, end] = [at(i + 1, 8), at(i + 1, 15)];
+    const { booking } = addBooking(82 + i, machine, start, end, 'SCHEDULED', 'Confirmed slot');
+    addJob(booking.id, machine, operators[(i + 2) % operators.length], start, end, 'ASSIGNED');
+  }
+  for (let i = 0; i < 2; i++) {
+    const [start, end] = [at(i + 1, 16), at(i + 1, 20)];
+    const note = 'Needs rescheduling: affected by clutch plate breakdown';
+    const { booking } = addBooking(92 + i, brokenTractor, start, end, 'SCHEDULED', note);
+    addJob(booking.id, brokenTractor, operators[(i + 7) % operators.length], start, end, 'ASSIGNED');
+  }
+
+  // 8 new requests and 5 cancellations
+  for (let i = 0; i < 8; i++) {
+    const note = i % 2 === 0 ? `Phone enquiry - ${villageName(94 + i)} Group` : 'Phone enquiry';
+    addBooking(94 + i, machines[(i + 4) % machines.length], at(i + 3, 9), at(i + 3, 14), 'PENDING', note);
+  }
+  for (let i = 0; i < 5; i++) {
+    addBooking(50 + i, machines[i], at(-(20 + i), 9), at(-(20 + i), 13), 'CANCELLED', 'Rescheduled by farmer');
+  }
+
+  // Tool rentals: 2 overdue, 2 active, 8 returned
+  const addRental = (
+    code: string, farmerIndex: number, issued: Date, due: Date, remarks: string, returned?: Date, damage = 0,
+  ) => {
+    const farmerId = farmers[farmerIndex % farmers.length].id;
+    const tool = equipment.get(code);
+    const charges = returned
+      ? calculateToolReturnCharges({
+          dailyRate: 300, lateFeePerDay: 100, depositAmount: 1000, issueDate: issued,
+          expectedReturnDate: due, actualReturnDate: returned, damageCharge: damage,
+        })
+      : null;
+    const rental = {
+      id: id(), rental_code: nextCode('TRL'), equipment_id: tool.id, farmer_id: farmerId,
+      issue_date: issued, expected_return_date: due, actual_return_date: returned ?? null,
+      daily_rate: 300, late_fee_per_day: 100, deposit_amount: 1000,
+      checkout_condition: 'GOOD', return_condition: returned ? (damage ? 'FAIR' : 'GOOD') : null,
+      rental_days: charges?.rentalDays ?? 1, late_days: charges?.lateDays ?? 0,
+      base_rental_charge: charges?.baseRentalCharge ?? 0, late_fee_amount: charges?.lateFeeAmount ?? 0,
+      damage_charge: charges?.damageCharge ?? 0, total_charges: charges?.totalCharges ?? 0,
+      deposit_deducted: charges?.depositDeducted ?? 0, refundable_balance: charges?.refundableBalance ?? 0,
+      additional_due: charges?.additionalDue ?? 0,
+      status: returned ? 'RETURNED' : due < now ? 'OVERDUE' : 'CHECKED_OUT',
+      checkout_remarks: remarks, return_remarks: returned ? (damage ? 'Minor crack' : 'Clean, no damage') : null,
+      issued_by_id: adminId, returned_by_id: returned ? adminId : null,
+    };
+    rentals.push(rental);
+    if (!returned || !charges) return;
+
+    const invoice = addInvoice(
+      {
+        source_type: 'TOOL_RENTAL', farmer_id: farmerId, booking_id: null, job_id: null, tool_rental_id: rental.id,
+        invoice_date: returned, field_area_acres: null, total_operating_hours: null,
+        applied_rate: 300, billing_unit: 'DAY', rental_amount: charges.baseRentalCharge,
+        additional_charges: roundMoney(charges.lateFeeAmount + charges.damageCharge), discount_amount: 0,
+        deposit_adjustment: charges.depositDeducted, total_amount: charges.additionalDue,
+      },
+      0,
+    );
+    const addItem = (description: string, item_type: string, quantity: number, unit: string, unit_rate: number) =>
+      invoiceItems.push({
+        invoice_id: invoice.id, description, item_type, quantity, unit, unit_rate, amount: quantity * unit_rate,
+      });
+    addItem(`${tool.name} (${code}) rental`, 'RENTAL', charges.rentalDays, 'DAY', 300);
+    if (charges.lateDays) addItem(`Late return fee (${charges.lateDays} day(s))`, 'LATE_FEE', charges.lateDays, 'DAY', 100);
+    if (damage) addItem('Damage / Repair Charge', 'DAMAGE', 1, 'FLAT', damage);
+  };
+  addRental('BS-001', 2, at(-6, 9), at(-3, 9), 'Full battery, clean nozzle');
+  addRental('ST-005', 10, at(-5, 9), at(-1, 9), 'Good working condition');
+  addRental('ST-001', 15, at(-1, 9), at(2, 9), 'Blades sharp, guard intact');
+  addRental('ST-006', 22, at(-1, 17), at(3, 9), 'Calibrated probe');
+  ['ST-003', 'ST-007', 'ST-008', 'ST-009', 'ST-010', 'ST-011', 'BS-001', 'ST-005'].forEach((code, i) => {
+    const due = at(-(27 + i * 5), 9);
+    const returned = i % 3 === 0 ? addDays(due, 1) : due;
+    addRental(code, i * 7 + 3, at(-(30 + i * 5), 9), due, 'Good', returned, i === 5 ? 100 : 0);
+  });
+
+  // Maintenance: 17 finished services or repairs and 1 open breakdown
+  const maintenance: Row[] = [];
+  const partUsage: Row[] = [];
+  const addMaintenance = (
+    machine: any, type: string, problem: string, mechanic: string, labor: number, date: Date,
+    part?: (typeof parts)[number],
+  ) => {
+    const open = type === 'BREAKDOWN';
+    const partsCost = part?.unit_cost ?? 0;
+    const record = {
+      id: id(), maintenance_code: nextCode('MNT'), equipment_id: machine.id, maintenance_type: type,
+      problem_description: problem, reported_date: date, reported_by_id: adminId, assigned_mechanic: mechanic,
+      status: open ? 'ASSIGNED' : 'COMPLETED', labor_cost: labor, parts_cost: partsCost,
+      total_repair_cost: labor + partsCost, completion_date: open ? null : date,
+    };
+    maintenance.push(record);
+    if (part) {
+      partUsage.push({
+        maintenance_record_id: record.id, spare_part_id: part.id, quantity_used: 1,
+        unit_cost: partsCost, total_cost: partsCost, used_at: date,
+        remarks: open ? 'Used during clutch inspection' : 'Routine maintenance replacement',
+      });
+    }
+  };
+  for (let i = 0; i < 17; i++) {
+    const repair = i % 6 === 0;
+    addMaintenance(
+      machines[i % machines.length], repair ? 'REPAIR' : 'PREVENTIVE',
+      repair ? 'Replaced worn belt & calibrated' : 'Scheduled oil, filter & greasing service',
+      i % 2 === 0 ? 'Indore Agri Workshop' : 'Raju Mechanic', 1800 + (i % 5) * 650,
+      at(-(150 - i * 8), 10), i < 14 ? parts[i] : undefined,
+    );
+  }
+  addMaintenance(
+    brokenTractor, 'BREAKDOWN', 'Clutch plate slipping under load; replacement ordered', 'Shankar Garage', 4500,
+    at(-1, 10), parts[1],
+  );
+
+  // Running khata balance per farmer, in date order
+  const farmerById = new Map(farmers.map((f) => [f.id, f]));
+  const ledgerRows = ledger
+    .sort((a, b) => a.entry_date.getTime() - b.entry_date.getTime())
+    .map((entry) => {
+      const farmer = farmerById.get(entry.farmer_id)!;
+      farmer.outstanding_balance = roundMoney(farmer.outstanding_balance + entry.debit_amount - entry.credit_amount);
+      return { ...entry, balance_after: farmer.outstanding_balance };
+    });
+
+  await insertRows(client, 'farmers', farmers);
+  await insertRows(client, 'fields', fields);
+  await insertRows(client, 'bookings', bookings);
+  await insertRows(client, 'booking_allocations', allocations);
+  await insertRows(client, 'jobs', jobs);
+  await insertRows(client, 'job_measurements', measurements);
+  await insertRows(client, 'farmer_confirmations', confirmations);
+  await insertRows(client, 'operator_work_logs', workLogs);
+  await insertRows(client, 'fuel_records', fuelRecords);
+  await insertRows(client, 'tool_rentals', rentals);
+  await insertRows(client, 'invoices', invoices);
+  await insertRows(client, 'invoice_items', invoiceItems);
+  await insertRows(client, 'payments', payments);
+  await insertRows(client, 'farmer_ledger', ledgerRows);
+  await insertRows(client, 'maintenance_records', maintenance);
+  await insertRows(client, 'spare_part_usage', partUsage);
+
+  // Leave machines and tools in the state their jobs and rentals imply
+  for (const machine of machines) {
+    await client.query('UPDATE equipment SET hour_meter_reading = $1 WHERE id = $2', [machine.meter, machine.id]);
+  }
+  await client.query(
+    `UPDATE equipment e SET status = (CASE
+       WHEN e.equipment_code = 'TR-003' THEN 'UNDER_MAINTENANCE'
+       WHEN EXISTS (SELECT 1 FROM jobs j WHERE j.equipment_id = e.id AND j.status = 'IN_PROGRESS')
+         OR EXISTS (SELECT 1 FROM tool_rentals t WHERE t.equipment_id = e.id AND t.status <> 'RETURNED') THEN 'IN_USE'
+       WHEN EXISTS (SELECT 1 FROM jobs j WHERE j.equipment_id = e.id AND j.status = 'ASSIGNED') THEN 'RESERVED'
+       ELSE 'AVAILABLE' END)::"EquipmentStatus"
+     WHERE e.status = 'AVAILABLE'`,
+  );
+  // Two machines past their service hours, so maintenance alerts have something to show
+  await client.query(
+    `UPDATE equipment SET next_service_due_hours = hour_meter_reading - 15 WHERE equipment_code IN ('TR-002', 'SD-003')`,
+  );
+
+  console.log(`Demo data added: ${farmers.length} farmers, ${bookings.length} bookings, ${invoices.length} invoices.`);
+  console.log('Extra demo logins (same password): vikram (manager) / pooja (accountant)');
 }
 
 seed();
