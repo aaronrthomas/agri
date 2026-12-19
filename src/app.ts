@@ -29,6 +29,7 @@ import notificationsRoutes from './routes/notifications.routes';
 import dashboardRoutes from './routes/dashboard.routes';
 import reportsRoutes from './routes/reports.routes';
 import subsidiesRoutes from './routes/subsidies.routes';
+import customerRoutes from './routes/customer.routes';
 
 const app = express();
 
@@ -96,6 +97,7 @@ app.use('/api/notifications', notificationsRoutes);
 app.use('/api/dashboard', dashboardRoutes);
 app.use('/api/reports', reportsRoutes);
 app.use('/api/subsidies', subsidiesRoutes);
+app.use('/api/customer', customerRoutes);
 
 app.use(notFoundHandler);
 app.use(errorHandler);
