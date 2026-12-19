@@ -1,1 +1,0 @@
-ALTER TABLE bookings ADD COLUMN agreed_rate_paise BIGINT CHECK (agreed_rate_paise>=0), ADD COLUMN agreed_billing_unit TEXT CHECK (agreed_billing_unit IN ('hour','acre','day')), ADD COLUMN needs_rescheduling BOOLEAN NOT NULL DEFAULT false;
