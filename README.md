@@ -81,14 +81,14 @@ Reference prices originate from the problem statement; production pricing should
 
 ## Technology Stack
 
-The planned solution uses **two separate GitHub repositories** connected through HTTPS REST APIs.
+The planned solution separates a **Next.js frontend repository** from this repository's **Express.js backend**, connected through HTTPS REST APIs.
 
 | Layer | Technology | Planned hosting |
 | --- | --- | --- |
 | Frontend | Next.js, TypeScript, Tailwind CSS | Vercel |
 | Backend | Node.js, Express.js | Render |
 | Database | PostgreSQL | Neon |
-| ORM & migrations | PostgreSQL | Backend |
+| Database access & migrations | Node.js `pg` driver + raw SQL migrations (no ORM) | Backend |
 | Authentication | JWT + password hashing | Backend |
 | API | REST / JSON over HTTPS | Backend |
 | Charts | Recharts | Frontend |
@@ -161,7 +161,7 @@ agritech-frontend/
 **Backend**
 
 ```text
-agritech-backend/
+agri/backend/
 ├── src/
 │   ├── routes/
 │   ├── controllers/
