@@ -1,0 +1,374 @@
+export type UserRole = 'owner' | 'manager' | 'staff' | 'operator';
+export type BillingUnit = 'hour' | 'acre' | 'day';
+export type EquipmentStatus = 'available' | 'maintenance' | 'retired';
+export type EffectiveEquipmentStatus = EquipmentStatus | 'rented';
+export type BookingStatus = 'requested' | 'confirmed' | 'in_progress' | 'completed' | 'cancelled';
+export type PaymentMethod = 'cash' | 'upi' | 'credit_adjustment';
+export type PaymentStatus = 'paid' | 'partial' | 'unpaid';
+export type MaintenanceKind = 'service' | 'breakdown' | 'repair';
+
+export interface User {
+  id: string;
+  name: string;
+  email: string;
+  role: UserRole;
+  active?: boolean;
+  operator_id?: string | null;
+  operator_name?: string | null;
+  created_at?: string;
+}
+
+export interface AuthResponse {
+  token: string;
+  token_type: string;
+  expires_in: number;
+  user: User;
+}
+
+export interface Farmer {
+  id: string;
+  name: string;
+  phone: string;
+  village: string;
+  district: string | null;
+  notes: string | null;
+  created_at: string;
+  field_count?: number;
+  booking_count?: number;
+  total_billed_paise?: string;
+  total_paid_paise?: string;
+  outstanding_paise?: string;
+}
+
+export interface Field {
+  id: string;
+  farmer_id: string;
+  farmer_name?: string;
+  farmer_phone?: string;
+  name: string | null;
+  village: string;
+  crop: string | null;
+  area_acres: string;
+  created_at: string;
+}
+
+export interface Equipment {
+  id: string;
+  name: string;
+  category: string;
+  registration_number: string | null;
+  status: EquipmentStatus;
+  effective_status?: EffectiveEquipmentStatus;
+  billing_unit: BillingUnit;
+  rate_paise: string;
+  service_due_hours: string | null;
+  engine_hours: string;
+  active_booking_id?: string | null;
+  current_farmer_name?: string | null;
+  service_overdue?: boolean;
+  completed_jobs?: number;
+  total_fuel_cost_paise?: string;
+  total_fuel_litres?: string;
+  created_at: string;
+}
+
+export interface Operator {
+  id: string;
+  name: string;
+  phone: string | null;
+  active: boolean;
+  user_id?: string | null;
+  linked_user_email?: string | null;
+  active_bookings_count?: number;
+  completed_jobs_count?: number;
+}
+
+export interface Booking {
+  id: string;
+  farmer_id: string;
+  farmer_name?: string;
+  farmer_phone?: string;
+  farmer_village?: string;
+  field_id: string | null;
+  field_name?: string | null;
+  field_crop?: string | null;
+  field_area_acres?: string | null;
+  equipment_id: string;
+  equipment_name?: string;
+  equipment_category?: string;
+  equipment_registration?: string | null;
+  equipment_status?: EquipmentStatus;
+  equipment_billing_unit?: BillingUnit;
+  equipment_rate_paise?: string;
+  operator_id: string | null;
+  operator_name?: string | null;
+  operator_phone?: string | null;
+  start_at: string;
+  end_at: string;
+  actual_start_at?: string | null;
+  status: BookingStatus;
+  agreed_rate_paise: string | null;
+  agreed_billing_unit: BillingUnit | null;
+  needs_rescheduling: boolean;
+  group_name: string | null;
+  priority: number;
+  notes: string | null;
+  job_id?: string | null;
+  job_farmer_confirmed?: boolean | null;
+  invoice_id?: string | null;
+  created_at: string;
+}
+
+export interface Job {
+  id: string;
+  booking_id: string;
+  start_meter: string;
+  end_meter: string;
+  billable_hours?: string;
+  area_acres: string | null;
+  downtime_hours: string;
+  farmer_confirmed: boolean;
+  photo_url: string | null;
+  notes: string | null;
+  completed_at: string;
+  farmer_id?: string;
+  farmer_name?: string;
+  farmer_village?: string;
+  equipment_id?: string;
+  equipment_name?: string;
+  equipment_category?: string;
+  operator_id?: string | null;
+  operator_name?: string | null;
+  start_at?: string;
+  end_at?: string;
+  agreed_rate_paise?: string | null;
+  agreed_billing_unit?: BillingUnit | null;
+  booking_status?: BookingStatus;
+  invoice_id?: string | null;
+  invoice_total_paise?: string | null;
+}
+
+export interface FuelLog {
+  id: string;
+  equipment_id: string;
+  equipment_name?: string;
+  equipment_category?: string;
+  equipment_registration?: string | null;
+  job_id: string | null;
+  booking_id?: string | null;
+  farmer_name?: string | null;
+  litres: string;
+  cost_paise: string;
+  rate_per_litre_paise?: string | null;
+  notes?: string | null;
+  filled_at: string;
+}
+
+export interface FuelSummary {
+  totals: {
+    total_litres: string;
+    total_cost_paise: string;
+    log_count: number;
+  };
+  by_equipment: {
+    equipment_id: string;
+    equipment_name: string;
+    category: string;
+    total_litres: string;
+    total_cost_paise: string;
+    log_count: number;
+  }[];
+}
+
+export interface Tool {
+  id: string;
+  name: string;
+  description: string | null;
+  available: boolean;
+  rate_paise: string;
+  active_rental_id?: string | null;
+  borrower_id?: string | null;
+  borrower_name?: string | null;
+  borrower_phone?: string | null;
+  checkout_at?: string | null;
+  due_at?: string | null;
+  active_deposit_paise?: string | null;
+  is_overdue?: boolean;
+}
+
+export interface ToolRental {
+  id: string;
+  tool_id: string;
+  tool_name?: string;
+  tool_rate_paise?: string;
+  farmer_id: string;
+  farmer_name?: string;
+  farmer_phone?: string;
+  farmer_village?: string;
+  checkout_at: string;
+  due_at: string;
+  returned_at: string | null;
+  condition_out: string | null;
+  condition_in: string | null;
+  deposit_paise: string;
+  late_fee_paise: string;
+  damage_fee_paise: string;
+  refund_paise: string | null;
+  is_overdue?: boolean;
+  days_overdue?: number;
+}
+
+export interface MaintenanceRecord {
+  id: string;
+  equipment_id: string;
+  equipment_name?: string;
+  equipment_category?: string;
+  registration_number?: string | null;
+  equipment_status?: EquipmentStatus;
+  kind: MaintenanceKind;
+  notes: string | null;
+  mechanic: string | null;
+  cost_paise: string;
+  at_engine_hours: string | null;
+  recorded_at: string;
+}
+
+export interface SparePart {
+  id: string;
+  name: string;
+  quantity: number;
+  reorder_level: number;
+  category?: string | null;
+  unit?: string;
+  unit_cost_paise?: string;
+  is_low_stock?: boolean;
+}
+
+export interface SparePartUsage {
+  id: string;
+  spare_part_id: string;
+  part_name: string;
+  unit: string;
+  equipment_id: string | null;
+  equipment_name: string | null;
+  maintenance_id: string | null;
+  maintenance_kind: MaintenanceKind | null;
+  quantity_used: number;
+  notes: string | null;
+  used_at: string;
+}
+
+export interface Invoice {
+  id: string;
+  booking_id: string;
+  total_paise: string;
+  paid_paise: string;
+  outstanding_paise: string;
+  quantity_thousandths: string;
+  rate_paise: string;
+  discount_paise: string;
+  created_at: string;
+  farmer_id?: string;
+  farmer_name?: string;
+  farmer_phone?: string;
+  farmer_village?: string;
+  farmer_district?: string | null;
+  equipment_id?: string;
+  equipment_name?: string;
+  equipment_category?: string;
+  equipment_registration?: string | null;
+  operator_name?: string | null;
+  field_name?: string | null;
+  field_crop?: string | null;
+  start_at?: string;
+  end_at?: string;
+  agreed_billing_unit?: BillingUnit;
+  start_meter?: string | null;
+  end_meter?: string | null;
+  downtime_hours?: string | null;
+  area_acres?: string | null;
+  farmer_confirmed?: boolean;
+  payment_status?: PaymentStatus;
+  payments?: Payment[];
+  job_notes?: string | null;
+}
+
+export interface Payment {
+  id: string;
+  invoice_id: string;
+  amount_paise: string;
+  method: PaymentMethod;
+  reference: string | null;
+  created_at: string;
+  booking_id?: string;
+  invoice_total_paise?: string;
+  farmer_id?: string;
+  farmer_name?: string;
+  farmer_village?: string;
+  equipment_name?: string;
+}
+
+export interface FarmerDetail extends Farmer {
+  summary: {
+    field_count: number;
+    booking_count: number;
+    total_billed_paise: string;
+    total_paid_paise: string;
+    outstanding_paise: string;
+  };
+  fields: Field[];
+  bookings: Booking[];
+  invoices: Invoice[];
+  tool_rentals: ToolRental[];
+}
+
+export interface AnalyticsOverview {
+  farmer_count: number;
+  equipment_count: number;
+  operator_count: number;
+  active_booking_count: number;
+  completed_job_count: number;
+  available_equipment_count: number;
+  rented_equipment_count: number;
+  maintenance_equipment_count: number;
+  retired_equipment_count: number;
+  fuel_expense_paise: string;
+  fuel_litres_total: string;
+  maintenance_cost_paise: string;
+  maintenance_alert_count: number;
+  low_stock_alert_count: number;
+  overdue_tool_count: number;
+  bookings: { status: BookingStatus; count: number }[];
+  billing: {
+    billed_paise: string;
+    collected_paise: string;
+    outstanding_paise: string;
+  };
+  equipment_utilization: {
+    id: string;
+    name: string;
+    category: string;
+    status: EquipmentStatus;
+    engine_hours: string;
+    service_due_hours: string | null;
+    jobs_completed: number;
+    hours_worked: string;
+    revenue_paise: string;
+    fuel_cost_paise: string;
+  }[];
+  monthly_revenue: {
+    label: string;
+    month: string;
+    billed_paise: string;
+    collected_paise: string;
+    fuel_paise: string;
+    maintenance_paise: string;
+  }[];
+  village_dues: {
+    village: string;
+    outstanding_paise: string;
+    farmer_count: number;
+  }[];
+  low_stock_parts: SparePart[];
+  service_due_equipment: Equipment[];
+}

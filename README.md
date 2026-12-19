@@ -1,233 +1,80 @@
-# 🌾 AgriTech — Agricultural Equipment Rental Management System
+# AgriTech — Full-Stack Agricultural Equipment Rental Management System
 
-> A unified platform to manage agricultural machinery rentals, from a farmer's first booking request to job completion, payment collection, and equipment maintenance.
+**Dharti Agri Rentals** full-stack platform built with **Next.js (TypeScript + Tailwind CSS + Recharts)**, **Node.js / Express.js**, and **PostgreSQL (`pg` + raw SQL migrations)**. No ORM (Prisma/Sequelize) or BaaS replacements are used.
 
-**Status:** 🚧 Initial backend scaffold implemented. Many integrations and workflows are still planned. PostgreSQL database and complete end-to-end tests are not yet verified.
+## Architecture
 
-## Overview
+- **`backend/`** — Express.js REST API, `node-postgres` (`pg`), raw SQL migrations, JWT + bcryptjs auth, Zod validation, integer-paise monetary arithmetic, PostgreSQL `btree_gist` exclusion constraints for zero double-bookings.
+- **`frontend/`** — Next.js App Router, TypeScript, Tailwind CSS, Recharts analytics dashboard, responsive green/white/neutral sidebar layout, printable itemized invoices.
 
-AgriTech addresses operational challenges faced by agricultural equipment rental businesses. The project is based on **Dharti Agri Rentals**, a case study of a business supporting approximately **1,200 farmers across 40 villages** near Indore, with **8 tractors, 5 seed drills, 2 combine harvesters, 2 straw reapers, small tools, and 10 operators**.
+## Implemented Features
 
-The business currently depends on calls, WhatsApp messages, handwritten schedules and a *khata* (credit book). AgriTech aims to centralize farmer records, bookings, scheduling, field work verification, fuel logs, tool returns, maintenance, invoices and reports.
+1. **Authentication & RBAC** — JWT login/logout, role-based access for `owner`, `manager`, `staff`, and `operator`, owner user administration (`/users`), protected routes.
+2. **Farmer Management** — CRUD, search, village filter, pagination, detailed farmer profile drawer with fields, bookings, invoices, tool rentals & outstanding khata balance.
+3. **Field Management** — Associate fields with farmers, track village, crop & acreage, search/filter/CRUD.
+4. **Equipment Management** — Tractors, seed drills, combine harvesters, straw reapers; `available` / `rented` / `maintenance` / `retired` statuses; engine hours & service-due alerts; rate editing (preserves locked booking rates).
+5. **Operator Management** — Profiles, active toggle, conflict-free assignment enforcement, operator schedule drawer.
+6. **Bookings & Scheduling** — List & calendar scheduling views, live equipment & operator availability checks, confirm/start/cancel/reschedule workflows, rate locking on confirm, breakdown rescheduling alerts.
+7. **Job Management** — Complete ongoing jobs with start/end meter, downtime, area acres, farmer confirmation; verify/adjust unbilled records.
+8. **Fuel Management** — Record diesel refills linked to equipment & jobs (validated server-side), fuel expense summaries & Recharts bar chart.
+9. **Maintenance Management** — Service, breakdown & repair logging; automatic maintenance status & booking rescheduling alerts; direct compatible-equipment rescheduling.
+10. **Small Tool Rentals** — Tool catalog, checkout with security deposit, return workflow with live late/damage fee & refund calculation, overdue tracking & rental history.
+11. **Spare Parts Inventory** — Stock tracking, reorder thresholds, low-stock alerts, atomic usage deduction & usage history.
+12. **Billing & Invoicing** — Auto-calculated from verified jobs using locked `agreed_rate_paise`, authorized discounts (owner/manager only), duplicate invoice prevention, printable receipt layout.
+13. **Payments & Credit Management** — Partial & full payments (`cash`, `upi`, `credit_adjustment`), over-payment prevention, paid/partial/unpaid statuses, payment history.
+14. **Analytics Dashboard** — 12 live KPI cards + Recharts charts (6-month revenue vs costs, fleet status donut, booking status bar, village outstanding dues) + equipment utilization table + alert panels.
 
-## Problems We Aim to Solve
+## Local Setup
 
-- **Lost requests:** Booking enquiries arrive via calls, missed calls and WhatsApp without reliable tracking.
-- **Scheduling conflicts:** Machines and operators may be promised to multiple farmers during peak demand.
-- **Billing disputes:** Hours worked, area covered, downtime and diesel consumption lack consistent records.
-- **Tool losses:** Small tools may be returned late or damaged, with deposits handled informally.
-- **Unplanned downtime:** Missed servicing and missing spare parts can interrupt critical jobs.
-- **Uncollected dues:** Cash, UPI and harvest-time credit payments are difficult to reconcile.
-- **Limited visibility:** The owner cannot compare machine utilization, revenue, costs and outstanding amounts.
+### 1. Database & Backend
 
-## Planned Features
+```powershell
+# Ensure PostgreSQL is running and create database:
+# CREATE DATABASE agritech;
 
-### 1. Farmers, Fields & Enquiries
+cd backend
+npm install
+Copy-Item .env.example .env
+# Edit backend/.env with your real DATABASE_URL, JWT_SECRET (32+ chars), ADMIN_PASSWORD (12+ chars)
 
-- Farmer profiles, village, phone number, crop and field details.
-- Store field area in acres with district-specific bigha conversion.
-- Individual and farmer-group booking requests and group rates.
-- Track requests entered by staff from calls, missed calls or WhatsApp.
-- Hindi booking confirmations (notification integration planned).
-
-### 2. Equipment & Operator Scheduling
-
-- Availability calendar for machines and operators.
-- Prevent overlapping assignments and account for travel between villages.
-- Fair booking queues, with an audit trail for priority changes.
-- Operator leave, machine downtime and weather-triggered rescheduling.
-
-### 3. Field Job & Fuel Logs
-
-- Record start/end engine hour-meter readings and area covered.
-- Track downtime and agreed billing adjustments.
-- Upload completed-field photos and capture farmer confirmation.
-- Log diesel refills against equipment and jobs.
-- Generate itemized bills from verified work records.
-
-### 4. Small Tool Rentals
-
-- Tool checkout/check-in, farmer details and condition reports.
-- Track due dates, late fees, damages and overdue tools.
-- Record the ₹1,000 security deposit and calculate refunds.
-
-### 5. Maintenance & Inventory
-
-- Engine-hour-based service reminders and maintenance history.
-- Breakdown alerts, mechanic assignment and affected-booking notifications.
-- Spare-parts inventory and seasonal stock preparation.
-- Offer straw reaper follow-up bookings after harvest.
-
-### 6. Billing, Credit & Analytics
-
-- Hourly, per-acre and per-day equipment rental calculations.
-- Cash/UPI payments, partial payments and outstanding balances (*digital khata*).
-- Itemized invoices and payment reminders.
-- Operator wages, machinery EMIs and harvester subsidy claim tracking.
-- Machine-wise revenue, costs and utilization, plus village-wise dues.
-- Exportable daily, weekly and seasonal reports.
-
-## Equipment & Reference Prices
-
-| Service | Reference rental rate | Unit |
-| --- | ---: | --- |
-| Tractor + Rotavator | ₹1,000 | Hour |
-| Seed Drill | ₹900 | Acre |
-| Combine Harvester | ₹2,000 | Acre |
-| Small Tools | ₹300 | Day |
-| Straw Reaper | Configurable | To be defined |
-
-Reference prices originate from the problem statement; production pricing should be configurable. Downtime billing, late penalties and group discounts require agreed policies.
-
-## Technology Stack
-
-The planned solution separates a **Next.js frontend repository** from this repository's **Express.js backend**, connected through HTTPS REST APIs.
-
-| Layer | Technology | Planned hosting |
-| --- | --- | --- |
-| Frontend | Next.js, TypeScript, Tailwind CSS | Vercel |
-| Backend | Node.js, Express.js | Render |
-| Database | PostgreSQL | Neon |
-| Database access & migrations | Node.js `pg` driver + raw SQL migrations (no ORM) | Backend |
-| Authentication | JWT + password hashing | Backend |
-| API | REST / JSON over HTTPS | Backend |
-| Charts | Recharts | Frontend |
-| Testing | Unit, API and integration tests | CI / local |
-
-**Repository note:** This repository, [`pathrossse/agri`](https://github.com/pathrossse/agri), contains the backend under `backend/`. The frontend will live in a separate repository.
-
-## System Architecture
-
-```mermaid
-flowchart TD
-    U[Farmers / Operators / Managers / Owner] --> F[Next.js Frontend - Vercel]
-    F -->|HTTPS REST API + Auth Token| B[Node.js / Express Backend - Render]
-    B --> A[Authentication & Authorization]
-    B --> S[Bookings & Scheduling]
-    B --> J[Jobs, Fuel & Tool Rentals]
-    B --> M[Maintenance & Inventory]
-    B --> P[Billing & Analytics]
-    A --> O[PostgreSQL SQL driver]
-    S --> O
-    J --> O
-    M --> O
-    P --> O
-    O --> D[(PostgreSQL - Neon)]
-    B -.-> W[Weather / Notifications - Planned]
+npm run migrate
+npm run seed:admin
+npm run seed:demo   # optional realistic Dharti Agri Rentals demo data
+npm run dev         # runs on http://localhost:4000
 ```
 
-**Security:** Only the backend connects to PostgreSQL. Database passwords and JWT signing secrets must never be exposed via frontend environment variables.
+Check health: `http://localhost:4000/health`
 
-## Implemented Backend REST API (initial foundation)
+### 2. Frontend
 
-| Method | Endpoint | Purpose |
-| --- | --- | --- |
-| `POST` | `/api/auth/login` | Authenticate a user |
-| `GET`, `POST` | `/api/farmers` | List or register farmers |
-| `POST` | `/api/fields` | Save field details |
-| `GET`, `POST` | `/api/equipment` | List or manage equipment |
-| `GET` | `/api/equipment/availability` | Check resource availability |
-| `GET`, `POST` | `/api/bookings` | View or request bookings |
-| `PATCH` | `/api/bookings/:id` | Update booking status/details |
-| `GET` | `/api/schedules` | View scheduled allocations |
-| `POST` | `/api/jobs/:id/complete` | Record completed work |
-| `POST` | `/api/fuel-logs` | Record diesel usage |
-| `POST` | `/api/tools/checkout` | Issue small tools |
-| `POST` | `/api/tools/return` | Return and inspect tools |
-| `POST` | `/api/maintenance` | Record maintenance |
-| `POST` | `/api/invoices` | Generate an invoice |
-| `POST` | `/api/payments` | Record payment |
-| `GET` | `/api/analytics/overview` | Owner dashboard summary |
+```powershell
+cd frontend
+npm install
+# Create frontend/.env.local:
+# NEXT_PUBLIC_API_URL=http://localhost:4000
 
-The initial routes are implemented in `backend/src/routes.js`; they still need database integration tests. Validate requests, authorize actions by role, and use transactions/constraints to prevent conflicting assignments.
-
-## Proposed Repository Layouts
-
-**Frontend**
-
-```text
-agritech-frontend/
-├── src/
-│   ├── app/
-│   ├── components/
-│   ├── services/
-│   ├── hooks/
-│   └── types/
-├── public/
-├── .env.example
-└── package.json
+npm run dev         # runs on http://localhost:3000
 ```
 
-**Backend (implemented initial structure)**
+## Deployment Guide
 
-```text
-agri/
-└── backend/
-    ├── src/
-    │   ├── server.js
-    │   ├── routes.js
-    │   ├── db.js
-    │   ├── migrate.js
-    │   └── pricing.js
-    ├── sql/
-    │   └── 001_init.sql
-    ├── tests/
-    │   └── pricing.test.js
-    ├── .env.example
-    ├── package.json
-    └── README.md
-```
+- **Database (Neon PostgreSQL):** Create a Neon project/database, copy its pooled connection string to Render's `DATABASE_URL`, and set `DATABASE_SSL=true`.
+- **Backend (Render):** Deploy `backend/` as a Web Service with `npm install`, start command `npm start` (run `npm run migrate` & `npm run seed:admin` during initial setup). Set `DATABASE_URL`, `DATABASE_SSL=true`, `TRUST_PROXY=true`, `JWT_SECRET`, and `FRONTEND_ORIGIN=https://<your-vercel-domain>`.
+- **Frontend (Vercel):** Deploy `frontend/` with `NEXT_PUBLIC_API_URL=https://<your-render-backend-url>`.
 
-## Local Backend Development
+## Verified Test Results
 
-1. Install Node.js LTS and Git.
-2. Clone and configure the frontend and backend repositories separately.
-3. Provision PostgreSQL and set up the SQL migrations in the backend.
-4. Add backend environment variables, then start the Express API.
-5. Set the frontend API URL and start Next.js.
-6. Test the booking, scheduling, work-completion, billing and payment flow.
+Executed locally against an isolated **PostgreSQL 18.6** database:
+- All SQL migrations (`001_init.sql`, `002_booking_integrity.sql`, `003_enhancements.sql`) applied cleanly.
+- `npm run seed:admin` and `npm run seed:demo` executed cleanly.
+- Backend `node --test tests/*.test.js` passed **4/4** test suites (including full end-to-end PostgreSQL integration test covering health, auth, RBAC, field ownership, equipment/operator overlap exclusion constraints, rate locking, maintenance alerts & rescheduling, job verification, fuel validation, invoice math, discount authorization, over-payment guard, tool checkout/return refund, spare-parts atomic usage, historical delete protection, and analytics aggregation).
+- Frontend `npx tsc --noEmit` and `npx next build` verified (see final report).
 
-Example frontend `.env.local`:
+## Remaining Limitations
 
-```env
-NEXT_PUBLIC_API_URL=http://localhost:4000
-```
+- Field photo uploads currently store a URL string (`photo_url`) rather than uploading binary files to object storage.
+- Weather-triggered rescheduling, WhatsApp/SMS Hindi notifications, operator wages, EMI tracking, and harvester subsidy claims are planned future enhancements.
+- Report CSV/PDF export (beyond printable invoices) is not yet implemented.
+- Demo user passwords in `seed-demo.js` default to `DEMO_USER_PASSWORD` or `Dharti@12345` — only run `seed:demo` in development/demo environments.
 
-Example backend `.env` (**placeholders, not real credentials**):
-
-```env
-PORT=4000
-DATABASE_URL=postgresql://USER:PASSWORD@HOST:5432/DB_NAME
-JWT_SECRET=replace-with-a-strong-secret
-FRONTEND_ORIGIN=http://localhost:3000
-```
-
-Keep real `.env` files out of version control. The backend should enforce CORS, authentication, authorization and validation. Exact install commands will be added after the apps are scaffolded.
-
-## Development Roadmap
-
-- [ ] Establish frontend and backend repositories
-- [x] Define initial PostgreSQL schema and SQL migrations
-- [x] Implement initial authentication and role-based access
-- [x] Build initial farmer, field, equipment and operator endpoints
-- [x] Add booking requests and database-enforced conflict-free resource reservations
-- [x] Implement job completion, fuel logs and farmer confirmation fields
-- [x] Build initial small-tool rentals, deposits and damage handling
-- [x] Add maintenance, breakdowns and spare parts endpoints
-- [x] Implement initial invoices, payments and outstanding-balance queries
-- [ ] Create analytics dashboard and report exports
-- [ ] Integrate weather and Hindi notifications
-- [ ] Test, deploy and document the live services
-
-## Development Principles
-
-- Deliver the **MVP first**: registration → booking → scheduling → job completion → invoice → payment.
-- Keep rental rates, group pricing, units and billing policies configurable.
-- Use precise decimal/integer currency representations rather than floating-point assumptions.
-- Make allocation changes transactional to prevent concurrent double booking.
-- Protect farmer data, field photos and financial records.
-- Consider AI forecasting, GPS and multilingual voice booking as future improvements, not prerequisites.
-
----
-
-**AgriTech — making agricultural machinery rentals more transparent, reliable and efficient.**
+For full API endpoint documentation, see [`backend/README.md`](backend/README.md).
