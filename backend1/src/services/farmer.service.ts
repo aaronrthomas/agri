@@ -2,7 +2,7 @@ import { query, queryOne, withTransaction } from '../config/db';
 import { AreaUnit, CropType, FarmerStatus } from '../types/enums';
 import { convertAreaToAcres } from '../utils/area';
 import { generateDocumentCode } from '../utils/codeGenerator';
-import { BadRequestError, NotFoundError } from '../utils/errors';
+import { BadRequestError, ConflictError, NotFoundError } from '../utils/errors';
 import { parsePagination, toNum } from '../utils/response';
 import { auditService } from './audit.service';
 
@@ -287,6 +287,44 @@ export const farmerService = {
       newValues: { status: updated?.status, farmerGroupId: updated?.farmerGroupId },
     });
     return updated;
+  },
+
+  async deleteFarmer(id: string, actorId?: string) {
+    const existing = await queryOne<any>('SELECT * FROM farmers WHERE id = $1', [id]);
+    if (!existing) throw new NotFoundError('Farmer not found');
+
+    const [fields, bookings, toolRentals, invoices, payments] = await Promise.all([
+      queryOne<{ c: string }>('SELECT COUNT(*)::text AS c FROM fields WHERE farmer_id = $1', [id]),
+      queryOne<{ c: string }>('SELECT COUNT(*)::text AS c FROM bookings WHERE farmer_id = $1', [id]),
+      queryOne<{ c: string }>('SELECT COUNT(*)::text AS c FROM tool_rentals WHERE farmer_id = $1', [id]),
+      queryOne<{ c: string }>('SELECT COUNT(*)::text AS c FROM invoices WHERE farmer_id = $1', [id]),
+      queryOne<{ c: string }>('SELECT COUNT(*)::text AS c FROM payments WHERE farmer_id = $1', [id]),
+    ]);
+
+    const linked: string[] = [];
+    if (Number(fields?.c) > 0) linked.push(`${fields!.c} field(s)`);
+    if (Number(bookings?.c) > 0) linked.push(`${bookings!.c} booking(s)`);
+    if (Number(toolRentals?.c) > 0) linked.push(`${toolRentals!.c} tool rental(s)`);
+    if (Number(invoices?.c) > 0) linked.push(`${invoices!.c} invoice(s)`);
+    if (Number(payments?.c) > 0) linked.push(`${payments!.c} payment(s)`);
+
+    if (linked.length > 0) {
+      throw new ConflictError(
+        `Cannot delete farmer "${existing.full_name}" because they have linked records: ${linked.join(', ')}.`,
+      );
+    }
+
+    await query('DELETE FROM farmers WHERE id = $1', [id]);
+
+    await auditService.log({
+      userId: actorId,
+      action: 'DELETE_FARMER',
+      entityType: 'FARMER',
+      entityId: id,
+      oldValues: { farmerCode: existing.farmer_code, fullName: existing.full_name },
+    });
+
+    return { deleted: true, id };
   },
 
   async getFarmerHistory(id: string) {
