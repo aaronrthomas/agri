@@ -40,6 +40,16 @@ const createCustomerBookingSchema = z.object({
   specialInstructions: z.string().max(500).optional().nullable(),
 });
 
+const createCustomerFieldSchema = z.object({
+  farmerId: z.string().uuid(),
+  villageId: z.string().uuid().optional(),
+  name: z.string().trim().min(1, 'Field name is required').max(150),
+  areaValue: z.coerce.number().positive('Area must be greater than 0'),
+  areaUnit: z.nativeEnum(AreaUnit).default(AreaUnit.ACRE),
+  cropType: z.nativeEnum(CropType).default(CropType.WHEAT),
+  locationNotes: z.string().max(500).optional().nullable(),
+});
+
 // Public catalog: services, rates, equipment summary, and villages
 router.get(
   '/catalog',
@@ -224,6 +234,52 @@ router.post(
     });
 
     return sendCreated(res, result, 'Farmer account registered successfully');
+  }),
+);
+
+// Add a field for an existing farmer from the customer portal
+router.post(
+  '/fields',
+  authRateLimiter,
+  validate({ body: createCustomerFieldSchema }),
+  asyncHandler(async (req, res) => {
+    const data = req.body;
+    const farmer = await queryOne<any>('SELECT * FROM farmers WHERE id = $1', [data.farmerId]);
+    if (!farmer) throw new NotFoundError('Farmer not found');
+
+    const villageId = data.villageId || farmer.village_id;
+    const village = await queryOne<any>('SELECT * FROM villages WHERE id = $1 AND is_active = true', [
+      villageId,
+    ]);
+    if (!village) throw new NotFoundError('Selected village not found');
+
+    const factor = toNum(village.bigha_to_acre_factor, 0.62);
+    const areaAcres =
+      data.areaUnit === AreaUnit.BIGHA ? Math.round(data.areaValue * factor * 10000) / 10000 : data.areaValue;
+
+    const field = await withTransaction(async (client) => {
+      const fieldCode = await generateDocumentCode(client, 'FLD');
+      return queryOne<any>(
+        `INSERT INTO fields (field_code, farmer_id, village_id, name, area_acres, original_input_value, original_input_unit, conversion_factor_used, crop_type, location_notes)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+         RETURNING id, field_code AS "fieldCode", name, area_acres AS "areaAcres", crop_type AS "cropType", village_id AS "villageId"`,
+        [
+          fieldCode,
+          farmer.id,
+          villageId,
+          data.name,
+          areaAcres,
+          data.areaValue,
+          data.areaUnit,
+          data.areaUnit === AreaUnit.BIGHA ? factor : null,
+          data.cropType,
+          data.locationNotes ?? null,
+        ],
+        client,
+      );
+    });
+
+    return sendCreated(res, field, 'Field registered successfully');
   }),
 );
 

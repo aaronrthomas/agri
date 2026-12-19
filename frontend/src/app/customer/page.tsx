@@ -189,6 +189,13 @@ export default function CustomerPortalPage() {
   const [bkSaving, setBkSaving] = useState(false);
   const [banner, setBanner] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
+  // Add field inline form
+  const [showAddField, setShowAddField] = useState(false);
+  const [newFieldName, setNewFieldName] = useState('');
+  const [newFieldArea, setNewFieldArea] = useState('2');
+  const [newFieldUnit, setNewFieldUnit] = useState<'ACRE' | 'BIGHA'>('ACRE');
+  const [newFieldSaving, setNewFieldSaving] = useState(false);
+
   const loadCatalog = useCallback(async () => {
     setLoadingCatalog(true);
     setCatalogError('');
@@ -279,6 +286,39 @@ export default function CustomerPortalPage() {
       setAuthError(err instanceof Error ? err.message : 'Registration failed');
     } finally {
       setRegSaving(false);
+    }
+  };
+
+  const handleAddField = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!farmer) return;
+    if (!newFieldName.trim() || Number(newFieldArea) <= 0) {
+      setBanner({ type: 'error', text: 'Enter a valid field name and area.' });
+      return;
+    }
+    setBanner(null);
+    setNewFieldSaving(true);
+    try {
+      const created = await customerFetch<{ id: string; name: string }>('/api/customer/fields', {
+        method: 'POST',
+        body: JSON.stringify({
+          farmerId: farmer.id,
+          villageId: farmer.villageId,
+          name: newFieldName.trim(),
+          areaValue: Number(newFieldArea),
+          areaUnit: newFieldUnit,
+        }),
+      });
+      await lookupByMobile(farmer.mobileNumber, true);
+      setBkFieldId(created.id);
+      setNewFieldName('');
+      setNewFieldArea('2');
+      setShowAddField(false);
+      setBanner({ type: 'success', text: `Field "${created.name}" registered and selected.` });
+    } catch (err) {
+      setBanner({ type: 'error', text: err instanceof Error ? err.message : 'Failed to register field' });
+    } finally {
+      setNewFieldSaving(false);
     }
   };
 
@@ -940,22 +980,71 @@ export default function CustomerPortalPage() {
                       </option>
                     ))}
                   </select>
-                  <select
-                    required
-                    value={bkFieldId}
-                    onChange={(e) => setBkFieldId(e.target.value)}
-                    className="rounded-xl bg-[#1d252e] border border-white/10 px-3.5 py-2.5 text-sm text-white"
-                  >
-                    {fields.length === 0 ? (
-                      <option value="">No fields registered yet</option>
-                    ) : (
-                      fields.map((fld) => (
-                        <option key={fld.id} value={fld.id}>
-                          {fld.name} ({fld.areaAcres} ac)
-                        </option>
-                      ))
-                    )}
-                  </select>
+                  <div className="flex flex-col gap-1.5">
+                    <select
+                      required
+                      value={bkFieldId}
+                      onChange={(e) => setBkFieldId(e.target.value)}
+                      className="rounded-xl bg-[#1d252e] border border-white/10 px-3.5 py-2.5 text-sm text-white"
+                    >
+                      {fields.length === 0 ? (
+                        <option value="">No fields registered yet</option>
+                      ) : (
+                        fields.map((fld) => (
+                          <option key={fld.id} value={fld.id}>
+                            {fld.name} ({fld.areaAcres} ac)
+                          </option>
+                        ))
+                      )}
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() => setShowAddField((v) => !v)}
+                      className="inline-flex items-center gap-1 self-start text-xs font-medium text-[#a3e635] hover:text-[#bef264] cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      {showAddField ? 'Cancel' : 'Add Field'}
+                    </button>
+                  </div>
+                  {showAddField && (
+                    <div className="sm:col-span-2 rounded-2xl bg-[#1d252e] border border-[#a3e635]/30 p-4 space-y-3">
+                      <p className="text-xs font-semibold text-[#a3e635]">Register a New Field</p>
+                      <div className="grid sm:grid-cols-3 gap-2.5">
+                        <input
+                          value={newFieldName}
+                          onChange={(e) => setNewFieldName(e.target.value)}
+                          placeholder="Field Name (e.g. North Plot)"
+                          className="rounded-xl bg-[#151b22] border border-white/10 px-3 py-2 text-sm text-white placeholder:text-slate-500"
+                        />
+                        <input
+                          type="number"
+                          min="0.1"
+                          step="0.1"
+                          value={newFieldArea}
+                          onChange={(e) => setNewFieldArea(e.target.value)}
+                          placeholder="Area"
+                          className="rounded-xl bg-[#151b22] border border-white/10 px-3 py-2 text-sm text-white"
+                        />
+                        <select
+                          value={newFieldUnit}
+                          onChange={(e) => setNewFieldUnit(e.target.value as 'ACRE' | 'BIGHA')}
+                          className="rounded-xl bg-[#151b22] border border-white/10 px-3 py-2 text-sm text-white"
+                        >
+                          <option value="ACRE">Acre</option>
+                          <option value="BIGHA">Bigha</option>
+                        </select>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleAddField}
+                        disabled={newFieldSaving}
+                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#a3e635] hover:bg-[#bef264] text-[#0c1116] text-xs font-bold cursor-pointer"
+                      >
+                        {newFieldSaving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Plus className="w-3.5 h-3.5" />}
+                        {newFieldSaving ? 'Saving...' : 'Save Field'}
+                      </button>
+                    </div>
+                  )}
                   <select
                     value={bkEquipmentId}
                     onChange={(e) => setBkEquipmentId(e.target.value)}
