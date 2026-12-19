@@ -808,8 +808,12 @@ export async function apiRequestWithMeta<T>(
     return { data: env.data as T, totalCount: null };
   }
 
-  // Farmer detail
-  if (/^\/api\/farmers\/[^/]+$/.test(pathname) && method === 'GET') {
+  // Farmer detail (skip static sub-routes like /villages, /travel-times, /groups)
+  if (
+    /^\/api\/farmers\/[^/]+$/.test(pathname) &&
+    !['villages', 'travel-times', 'groups'].includes(pathname.split('/').pop() || '') &&
+    method === 'GET'
+  ) {
     const id = pathname.split('/').pop();
     const [env, bookings, invoices] = await Promise.all([
       rawFetch<Row>(pathname),
