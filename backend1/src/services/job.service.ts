@@ -6,6 +6,7 @@ import {
   JobStatus,
   NotificationType,
   RoleName,
+  WageType,
 } from '../types/enums';
 import { AuthUser } from '../types';
 import { convertAreaToAcres } from '../utils/area';
@@ -162,7 +163,7 @@ export const jobService = {
     }
 
     const endTime = data.actualEndTime ? new Date(data.actualEndTime) : new Date();
-    const wage = calculateOperatorJobWage({
+    let wage = calculateOperatorJobWage({
       wageType: job.wage_type, hourlyWage: toNum(job.hourly_wage), dailyWage: toNum(job.daily_wage), hoursWorked: totalHours,
     });
 
@@ -192,6 +193,18 @@ export const jobService = {
         await query(`UPDATE booking_allocations SET status = 'COMPLETED', updated_at = NOW() WHERE id = $1`, [job.allocation_id], client);
       }
 
+            // A daily wage is earned once a day, however many jobs are done that day
+      if (job.wage_type === WageType.DAILY) {
+        const paidDay = await queryOne(
+          `SELECT id FROM operator_work_logs
+           WHERE operator_id = $1 AND job_id IS DISTINCT FROM $2 AND work_date::date = $3::timestamp::date AND calculated_wage > 0
+           LIMIT 1`,
+          [job.operator_id, jobId, endTime],
+          client,
+        );
+        if (paidDay) wage = 0;
+      }
+      
       await query(
         `INSERT INTO operator_work_logs (operator_id, job_id, work_date, hours_worked, calculated_wage, remarks)
          VALUES ($1,$2,$3,$4,$5,$6)
