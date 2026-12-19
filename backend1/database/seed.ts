@@ -340,7 +340,7 @@ async function seed() {
       await client.query(
         `INSERT INTO operators (operator_code, user_id, full_name, mobile_number, wage_type, base_salary, hourly_wage, daily_wage, default_equipment_id, license_number)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
-         ON CONFLICT (operator_code) DO NOTHING`,
+         ON CONFLICT DO NOTHING`,
         [code, userId, name, mobile, wageType, base, hourly, daily, eqId, lic],
       );
     }
@@ -362,34 +362,39 @@ async function seed() {
       );
     }
 
-    // 11. Sample Farmers & Fields
-    const f1 = await client.query<{ id: string }>(
-      `INSERT INTO farmers (farmer_code, full_name, mobile_number, village_id, address, farmer_group_id, preferred_language)
-       VALUES ('FRM-2026-0001', 'Ramlal Patel', '9826111001', $1, 'Near Hanuman Mandir, Sehore Kalan', $2, 'HI')
-       ON CONFLICT (farmer_code) DO UPDATE SET updated_at = NOW()
-       RETURNING id`,
-      [sehoreId, coopId],
+    // 11. Sample Farmers & Fields (left out when real farmers exist: they may already use these codes)
+    const ownFarmers = await client.query(
+      `SELECT 1 FROM farmers WHERE mobile_number NOT IN ('9826111001', '9826111002') LIMIT 1`,
     );
-    const f2 = await client.query<{ id: string }>(
-      `INSERT INTO farmers (farmer_code, full_name, mobile_number, village_id, address, preferred_language)
-       VALUES ('FRM-2026-0002', 'Vikram Singh Chouhan', '9826111002', $1, 'Ward 4, Ichhawar', 'HI')
-       ON CONFLICT (farmer_code) DO UPDATE SET updated_at = NOW()
-       RETURNING id`,
-      [villageMap.get('Ichhawar')],
-    );
+    if (!ownFarmers.rowCount) {
+      const f1 = await client.query<{ id: string }>(
+        `INSERT INTO farmers (farmer_code, full_name, mobile_number, village_id, address, farmer_group_id, preferred_language)
+         VALUES ('FRM-2026-0001', 'Ramlal Patel', '9826111001', $1, 'Near Hanuman Mandir, Sehore Kalan', $2, 'HI')
+         ON CONFLICT (farmer_code) DO UPDATE SET updated_at = NOW()
+         RETURNING id`,
+        [sehoreId, coopId],
+      );
+      const f2 = await client.query<{ id: string }>(
+        `INSERT INTO farmers (farmer_code, full_name, mobile_number, village_id, address, preferred_language)
+         VALUES ('FRM-2026-0002', 'Vikram Singh Chouhan', '9826111002', $1, 'Ward 4, Ichhawar', 'HI')
+         ON CONFLICT (farmer_code) DO UPDATE SET updated_at = NOW()
+         RETURNING id`,
+        [villageMap.get('Ichhawar')],
+      );
 
-    await client.query(
-      `INSERT INTO fields (field_code, farmer_id, village_id, name, area_acres, original_input_value, original_input_unit, conversion_factor_used, crop_type)
-       VALUES ('FLD-2026-0001', $1, $2, 'Nadi Wala Khet', 4.0, 10.0, 'BIGHA', 0.40000, 'SOYBEAN')
-       ON CONFLICT (field_code) DO NOTHING`,
-      [f1.rows[0].id, sehoreId],
-    );
-    await client.query(
-      `INSERT INTO fields (field_code, farmer_id, village_id, name, area_acres, original_input_value, original_input_unit, conversion_factor_used, crop_type)
-       VALUES ('FLD-2026-0002', $1, $2, 'Road Side Plot', 5.0, 8.0, 'BIGHA', 0.62500, 'WHEAT')
-       ON CONFLICT (field_code) DO NOTHING`,
-      [f2.rows[0].id, villageMap.get('Ichhawar')],
-    );
+      await client.query(
+        `INSERT INTO fields (field_code, farmer_id, village_id, name, area_acres, original_input_value, original_input_unit, conversion_factor_used, crop_type)
+         VALUES ('FLD-2026-0001', $1, $2, 'Nadi Wala Khet', 4.0, 10.0, 'BIGHA', 0.40000, 'SOYBEAN')
+         ON CONFLICT (field_code) DO NOTHING`,
+        [f1.rows[0].id, sehoreId],
+      );
+      await client.query(
+        `INSERT INTO fields (field_code, farmer_id, village_id, name, area_acres, original_input_value, original_input_unit, conversion_factor_used, crop_type)
+         VALUES ('FLD-2026-0002', $1, $2, 'Road Side Plot', 5.0, 8.0, 'BIGHA', 0.62500, 'WHEAT')
+         ON CONFLICT (field_code) DO NOTHING`,
+        [f2.rows[0].id, villageMap.get('Ichhawar')],
+      );
+    }
 
     // 12. Sample 40% Subsidy Claim for New Combine Harvester (CH-002)
     await client.query(
@@ -537,16 +542,15 @@ const DEMO_PARTS: Array<[string, number, number, string, string, number]> = [
 
 /**
  * 100 farmers with six months of bookings, jobs, invoices, payments, fuel and maintenance.
- * Skipped once the database holds anything beyond the two sample farmers.
+ * Added next to any existing records, and skipped if it is already there.
  * Set SEED_DEMO_DATA=false to leave it out.
  */
 async function seedDemoData(client: PoolClient, passwordHash: string) {
   const existing = await client.query(
-    `SELECT 1 FROM farmers WHERE farmer_code NOT IN ('FRM-2026-0001', 'FRM-2026-0002')
-     UNION ALL SELECT 1 FROM bookings UNION ALL SELECT 1 FROM tool_rentals LIMIT 1`,
+    `SELECT 1 FROM farmers WHERE mobile_number BETWEEN '9826000001' AND '9826000100' LIMIT 1`,
   );
   if (existing.rowCount) {
-    console.log('Demo data skipped: the database already has farmers, bookings or rentals.');
+    console.log('Demo data skipped: it is already in the database.');
     return;
   }
 
@@ -641,26 +645,41 @@ async function seedDemoData(client: PoolClient, passwordHash: string) {
 
   const operators = (
     await client.query(
-      `SELECT id, wage_type, hourly_wage::float, daily_wage::float FROM operators
-       WHERE employment_status = 'ACTIVE' ORDER BY operator_code LIMIT 9`,
+      `SELECT id, wage_type, hourly_wage::float, daily_wage::float FROM operators o
+       WHERE employment_status = 'ACTIVE'
+         AND NOT EXISTS (SELECT 1 FROM booking_allocations ba WHERE ba.operator_id = o.id AND ba.status = 'ACTIVE')
+       ORDER BY operator_code LIMIT 9`,
     )
   ).rows;
 
-  // Machines with the default rate for their category
+  // Equipment with the default rate for its category. Anything already booked or in use is left alone.
   const equipmentRows = (
     await client.query(
       `SELECT e.id, e.equipment_code AS code, e.name, e.hour_meter_reading::float AS meter,
-              rs.id AS service_id, rs.name AS service_name, rc.billing_unit AS unit, rc.rate_amount::float AS rate
+              rs.id AS service_id, rs.name AS service_name, rc.billing_unit AS unit, rc.rate_amount::float AS rate,
+              e.status = 'AVAILABLE' AND NOT EXISTS (
+                SELECT 1 FROM booking_allocations ba WHERE ba.equipment_id = e.id AND ba.status = 'ACTIVE'
+              ) AS free
        FROM equipment e
        LEFT JOIN rental_services rs ON rs.equipment_category_id = e.category_id
-       LEFT JOIN rate_cards rc ON rc.rental_service_id = rs.id AND rc.farmer_group_id IS NULL AND rc.is_active`,
+       LEFT JOIN rate_cards rc ON rc.rental_service_id = rs.id AND rc.farmer_group_id IS NULL AND rc.is_active
+       ORDER BY e.equipment_code`,
     )
   ).rows;
   const equipment = new Map<string, any>(equipmentRows.map((e) => [e.code, e]));
+  const freeUnits = (...codes: string[]) => codes.map((code) => equipment.get(code)).filter((e) => e?.free);
+  const [brokenTractor, ...tractors] = freeUnits(
+    'TR-003', 'TR-001', 'TR-002', 'TR-004', 'TR-005', 'TR-006', 'TR-007', 'TR-008',
+  );
   const machines = [
-    'TR-001', 'TR-002', 'TR-004', 'SD-001', 'SD-002', 'SD-003', 'CH-001', 'CH-002', 'SR-001', 'SR-002',
-  ].map((code) => equipment.get(code));
-  const brokenTractor = equipment.get('TR-003');
+    ...tractors.slice(0, 3),
+    ...freeUnits('SD-001', 'SD-002', 'SD-003', 'SD-004', 'SD-005').slice(0, 3),
+    ...freeUnits('CH-001', 'CH-002', 'SR-001', 'SR-002'),
+  ];
+  if (machines.length < 2) {
+    console.log('Demo data skipped: too few machines are free.');
+    return;
+  }
 
   const bookings: Row[] = [];
   const allocations: Row[] = [];
@@ -910,9 +929,11 @@ async function seedDemoData(client: PoolClient, passwordHash: string) {
     if (charges.lateDays) addItem(`Late return fee (${charges.lateDays} day(s))`, 'LATE_FEE', charges.lateDays, 'DAY', 100);
     if (damage) addItem('Damage / Repair Charge', 'DAMAGE', 1, 'FLAT', damage);
   };
-  addRental('BS-001', 2, at(-6, 9), at(-3, 9), 'Full battery, clean nozzle');
+  const [sprayer] = freeUnits('BS-001', 'BS-002', 'BS-003', 'BS-004', 'BS-005');
+  const [cutter] = freeUnits('ST-001', 'ST-002', 'ST-004');
+  if (sprayer) addRental(sprayer.code, 2, at(-6, 9), at(-3, 9), 'Full battery, clean nozzle');
   addRental('ST-005', 10, at(-5, 9), at(-1, 9), 'Good working condition');
-  addRental('ST-001', 15, at(-1, 9), at(2, 9), 'Blades sharp, guard intact');
+  if (cutter) addRental(cutter.code, 15, at(-1, 9), at(2, 9), 'Blades sharp, guard intact');
   addRental('ST-006', 22, at(-1, 17), at(3, 9), 'Calibrated probe');
   ['ST-003', 'ST-007', 'ST-008', 'ST-009', 'ST-010', 'ST-011', 'BS-001', 'ST-005'].forEach((code, i) => {
     const due = at(-(27 + i * 5), 9);
@@ -991,16 +1012,18 @@ async function seedDemoData(client: PoolClient, passwordHash: string) {
   }
   await client.query(
     `UPDATE equipment e SET status = (CASE
-       WHEN e.equipment_code = 'TR-003' THEN 'UNDER_MAINTENANCE'
+       WHEN e.id = $1 THEN 'UNDER_MAINTENANCE'
        WHEN EXISTS (SELECT 1 FROM jobs j WHERE j.equipment_id = e.id AND j.status = 'IN_PROGRESS')
          OR EXISTS (SELECT 1 FROM tool_rentals t WHERE t.equipment_id = e.id AND t.status <> 'RETURNED') THEN 'IN_USE'
        WHEN EXISTS (SELECT 1 FROM jobs j WHERE j.equipment_id = e.id AND j.status = 'ASSIGNED') THEN 'RESERVED'
        ELSE 'AVAILABLE' END)::"EquipmentStatus"
      WHERE e.status = 'AVAILABLE'`,
+    [brokenTractor.id],
   );
   // Two machines past their service hours, so maintenance alerts have something to show
   await client.query(
-    `UPDATE equipment SET next_service_due_hours = hour_meter_reading - 15 WHERE equipment_code IN ('TR-002', 'SD-003')`,
+    'UPDATE equipment SET next_service_due_hours = hour_meter_reading - 15 WHERE id = ANY($1)',
+    [machines.slice(1, 3).map((m) => m.id)],
   );
 
   console.log(`Demo data added: ${farmers.length} farmers, ${bookings.length} bookings, ${invoices.length} invoices.`);
