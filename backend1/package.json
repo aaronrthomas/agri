@@ -11,6 +11,7 @@
     "db:migrate": "tsx database/migrate.ts",
     "db:seed": "tsx database/seed.ts",
     "db:setup": "tsx database/migrate.ts && tsx database/seed.ts",
+    "db:snapshot": "node scripts/export-local-db.js",
     "test": "vitest run",
     "test:watch": "vitest",
     "backup": "bash scripts/backup.sh",
