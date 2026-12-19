@@ -124,17 +124,17 @@ export default function LoginPage() {
             <form onSubmit={onSubmit} className="space-y-4">
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1.5">
-                  Email Address
+                  Username or Mobile
                 </label>
                 <div className="relative">
                   <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
                   <input
-                    type="email"
+                    type="text"
                     required
-                    autoComplete="email"
+                    autoComplete="username"
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
-                    placeholder="owner@dhartiagri.in"
+                    placeholder="admin"
                     className="w-full rounded-xl border border-slate-200 bg-white pl-10 pr-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-600/20 focus:border-emerald-600"
                   />
                 </div>
@@ -178,7 +178,7 @@ export default function LoginPage() {
             </form>
           </div>
           <p className="text-center text-xs text-slate-400 mt-5">
-            Role-based access for owners, managers, staff &amp; operators
+            Connected to backend1 · Roles: Admin, Manager, Accountant &amp; Operator
           </p>
         </div>
       </div>
