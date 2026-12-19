@@ -1,34 +1,20 @@
 import type { Metadata } from 'next';
-import { DM_Sans, Manrope } from 'next/font/google';
-import { AppProvider } from '@/context/AppContext';
 import './globals.css';
-
-const dmSans = DM_Sans({
-  subsets: ['latin'],
-  weight: ['400', '500', '600', '700'],
-  variable: '--font-dm-sans',
-});
-
-const manrope = Manrope({
-  subsets: ['latin'],
-  weight: ['500', '600', '700', '800'],
-  variable: '--font-manrope',
-});
+import { AuthProvider } from '@/context/AuthContext';
+import { ToastProvider } from '@/context/ToastContext';
 
 export const metadata: Metadata = {
-  title: 'KrishiFleet — Operations dashboard',
-  description: 'KrishiFleet — Agricultural equipment rental management for Dharti Agri Rentals.',
+  title: 'AgriTech — Dharti Agri Rentals',
+  description: 'Agricultural equipment rental management platform for Dharti Agri Rentals',
 };
 
-export default function RootLayout({
-  children,
-}: Readonly<{
-  children: React.ReactNode;
-}>) {
+export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className={`${dmSans.variable} ${manrope.variable}`}>
-      <body>
-        <AppProvider>{children}</AppProvider>
+    <html lang="en">
+      <body className="font-sans antialiased">
+        <ToastProvider>
+          <AuthProvider>{children}</AuthProvider>
+        </ToastProvider>
       </body>
     </html>
   );
