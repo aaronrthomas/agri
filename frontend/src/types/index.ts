@@ -186,6 +186,7 @@ export interface Tool {
   description: string | null;
   available: boolean;
   rate_paise: string;
+  late_fee_per_day_paise?: string;
   active_rental_id?: string | null;
   borrower_id?: string | null;
   borrower_name?: string | null;

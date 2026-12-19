@@ -165,20 +165,61 @@ function mapEquipment(e: Row) {
   };
 }
 
-function mapTool(tool: Row, rental?: Row) {
+function mapTool(tool: Row, dailyRate: unknown, rental?: Row) {
   const farmer = (rental?.farmer || {}) as Row;
   return {
     id: String(tool.id ?? ''),
     name: String(tool.name ?? ''),
     description: (tool.notes as string | null) ?? null,
     available: !rental && tool.status === 'AVAILABLE',
-    rate_paise: rupeesToPaise(rental?.daily_rate ?? 300),
+    rate_paise: rupeesToPaise(rental?.daily_rate ?? dailyRate),
+    late_fee_per_day_paise: rupeesToPaise(rental?.late_fee_per_day),
     active_rental_id: rental ? String(rental.id) : null,
     borrower_name: (farmer.fullName as string | undefined) ?? null,
     borrower_phone: (farmer.mobileNumber as string | undefined) ?? null,
+    checkout_at: rental ? String(rental.issue_date) : null,
     due_at: rental ? String(rental.expected_return_date) : null,
     active_deposit_paise: rental ? rupeesToPaise(rental.deposit_amount) : null,
     is_overdue: rental ? new Date(String(rental.expected_return_date)) < new Date() : false,
+  };
+}
+
+function mapToolRental(r: Row) {
+  const tool = (r.equipment || {}) as Row;
+  const farmer = (r.farmer || {}) as Row;
+  const lateMs = r.actual_return_date ? 0 : Date.now() - new Date(String(r.expected_return_date)).getTime();
+  return {
+    id: String(r.id ?? ''),
+    tool_id: String(r.equipment_id ?? ''),
+    tool_name: String(tool.name ?? ''),
+    farmer_id: String(r.farmer_id ?? ''),
+    farmer_name: String(farmer.fullName ?? ''),
+    farmer_phone: String(farmer.mobileNumber ?? ''),
+    farmer_village: String(farmer.villageName ?? ''),
+    checkout_at: String(r.issue_date),
+    due_at: String(r.expected_return_date),
+    returned_at: (r.actual_return_date as string | null) ?? null,
+    condition_out: (r.checkout_remarks as string | null) ?? null,
+    condition_in: (r.return_remarks as string | null) ?? null,
+    deposit_paise: rupeesToPaise(r.deposit_amount),
+    late_fee_paise: rupeesToPaise(r.late_fee_amount),
+    damage_fee_paise: rupeesToPaise(r.damage_charge),
+    refund_paise: rupeesToPaise(r.refundable_balance),
+    is_overdue: lateMs > 0,
+    days_overdue: Math.max(0, Math.ceil(lateMs / 86400000)),
+  };
+}
+
+function mapSparePart(p: Row) {
+  return {
+    id: String(p.id ?? ''),
+    name: String(p.name ?? ''),
+    quantity: Number(p.current_stock ?? 0),
+    reorder_level: Number(p.min_stock_level ?? 0),
+    category: (p.category as string | null) ?? null,
+    unit: String(p.unit ?? 'PCS'),
+    unit_cost_paise: rupeesToPaise(p.unit_cost),
+    is_low_stock: Boolean(p.isLowStock),
   };
 }
 
@@ -343,19 +384,21 @@ const LIST_ROUTES: Record<string, { path: string; map: (row: Row) => unknown }> 
   '/api/bookings': { path: '/api/bookings', map: mapBooking },
   '/api/invoices': { path: '/api/invoices', map: mapInvoice },
   '/api/payments': { path: '/api/payments', map: mapPayment },
+  '/api/spare-parts': { path: '/api/inventory', map: mapSparePart },
+  '/api/tools/rentals': { path: '/api/tool-rentals', map: mapToolRental },
 };
 
-// DELETE endpoints that have a different name in backend1
-const DELETE_ROUTES: Record<string, string> = {
-  '/api/spare-parts': '/api/inventory',
-  '/api/tools': '/api/equipment',
-};
+// Create, update and delete calls that have a different path in backend1 (first match wins)
+const WRITE_PREFIXES: Array<[string, string]> = [
+  ['/api/tools/rentals', '/api/tool-rentals'],
+  ['/api/tools', '/api/equipment'],
+  ['/api/spare-parts', '/api/inventory'],
+];
 
 // Endpoints that only differ by name (rows are passed through unmapped)
 const RENAMED_ROUTES: Record<string, string> = {
   '/api/fuel-logs': '/api/fuel',
-  '/api/spare-parts': '/api/inventory',
-  '/api/tools/rentals': '/api/tool-rentals',
+  '/api/spare-parts/usage': '/api/inventory/usage',
 };
 
 // Raw HTTP call to backend1
@@ -468,26 +511,29 @@ export async function apiRequestWithMeta<T>(
 
   // Small tools are equipment; an open rental tells who has one
   if (pathname === '/api/tools' && method === 'GET') {
-    const [tools, rentals] = await Promise.all([
+    const [tools, rentals, services] = await Promise.all([
       rawFetch<Row[]>('/api/equipment?isSmallTool=true&limit=500'),
       rawFetch<Row[]>('/api/tool-rentals'),
+      rawFetch<Row[]>('/api/bookings/services'),
     ]);
+    const rateCards = (services.data ?? []).find((s) => s.code === 'SMALL_TOOLS')?.rateCards as Row[] | undefined;
+    const dailyRate = rateCards?.find((card) => !card.farmerGroupId)?.rateAmount;
     const open = new Map(
       (rentals.data ?? []).filter((r) => !r.actual_return_date).map((r) => [r.equipment_id, r]),
     );
-    const items = (tools.data ?? []).map((tool) => mapTool(tool, open.get(tool.id)));
+    const items = (tools.data ?? []).map((tool) => mapTool(tool, dailyRate, open.get(tool.id)));
     return { data: items as T, totalCount: items.length };
   }
 
-  // Delete: same id, sometimes a different backend1 path
-  if (method === 'DELETE') {
-    const [, base, id] = pathname.match(/^(.*)\/([^/]+)$/) ?? [];
-    const env = await rawFetch<T>(`${DELETE_ROUTES[base] ?? base}/${id}`, opts);
+  // Writes under a different backend1 path
+  const prefix = method === 'GET' ? undefined : WRITE_PREFIXES.find(([from]) => `${pathname}/`.startsWith(`${from}/`));
+  if (prefix) {
+    const env = await rawFetch<T>(pathname.replace(prefix[0], prefix[1]), opts);
     return { data: env.data as T, totalCount: null };
   }
 
   // Same data under a different backend1 path
-  const renamed = RENAMED_ROUTES[pathname];
+  const renamed = method === 'GET' ? RENAMED_ROUTES[pathname] : undefined;
   if (renamed) {
     const env = await rawFetch<Row[]>(`${renamed}${qs}`, opts);
     const rows = Array.isArray(env.data) ? env.data : null;
@@ -629,9 +675,6 @@ export async function apiRequestWithMeta<T>(
       } as T,
       totalCount: null,
     };
-  }
-  if (pathname === '/api/spare-parts/usage') {
-    return { data: [] as unknown as T, totalCount: 0 };
   }
 
   // Jobs / schedules / maintenance passthrough (unwrap backend1 envelope)

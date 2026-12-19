@@ -27,10 +27,11 @@ export const toolRentalService = {
     const res = await query(
       `SELECT tr.*,
               json_build_object('id', e.id, 'equipmentCode', e.equipment_code, 'name', e.name, 'status', e.status) AS equipment,
-              json_build_object('id', f.id, 'farmerCode', f.farmer_code, 'fullName', f.full_name, 'mobileNumber', f.mobile_number) AS farmer
+              json_build_object('id', f.id, 'farmerCode', f.farmer_code, 'fullName', f.full_name, 'mobileNumber', f.mobile_number, 'villageName', v.name) AS farmer
        FROM tool_rentals tr
        JOIN equipment e ON e.id = tr.equipment_id
        JOIN farmers f ON f.id = tr.farmer_id
+       JOIN villages v ON v.id = f.village_id
        ${where}
        ORDER BY tr.issue_date DESC`,
       values,
