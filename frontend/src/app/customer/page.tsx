@@ -184,7 +184,7 @@ export default function CustomerPortalPage() {
   const [bkDate, setBkDate] = useState(() => new Date(Date.now() + 86400000).toISOString().slice(0, 10));
   const [bkTime, setBkTime] = useState('09:00');
   const [bkDuration, setBkDuration] = useState('120');
-  const [bkCrop, setBkCrop] = useState('WHEAT');
+  const [bkMachinery, setBkMachinery] = useState('Tractor');
   const [bkNotes, setBkNotes] = useState('');
   const [bkSaving, setBkSaving] = useState(false);
   const [banner, setBanner] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
@@ -296,6 +296,13 @@ export default function CustomerPortalPage() {
     setBanner(null);
     setBkSaving(true);
     try {
+      const selectedField = fields.find((f) => f.id === bkFieldId);
+      const notesWithMachinery = [
+        bkMachinery ? `Machinery: ${bkMachinery}` : '',
+        bkNotes.trim(),
+      ]
+        .filter(Boolean)
+        .join(' | ');
       const created = await customerFetch<{ bookingCode: string }>('/api/customer/bookings', {
         method: 'POST',
         body: JSON.stringify({
@@ -306,8 +313,8 @@ export default function CustomerPortalPage() {
           requiredDate: bkDate,
           preferredStartTime: bkTime,
           estimatedDurationMins: Number(bkDuration) || 120,
-          cropType: bkCrop,
-          specialInstructions: bkNotes.trim() || undefined,
+          cropType: selectedField?.cropType || 'OTHERS',
+          specialInstructions: notesWithMachinery || undefined,
         }),
       });
       setBkNotes('');
@@ -962,18 +969,22 @@ export default function CustomerPortalPage() {
                     ))}
                   </select>
                   <select
-                    value={bkCrop}
-                    onChange={(e) => setBkCrop(e.target.value)}
+                    value={bkMachinery}
+                    onChange={(e) => setBkMachinery(e.target.value)}
                     className="rounded-xl bg-[#1d252e] border border-white/10 px-3.5 py-2.5 text-sm text-white"
                   >
-                    <option value="WHEAT">Wheat</option>
-                    <option value="RICE">Rice</option>
-                    <option value="SOYBEAN">Soybean</option>
-                    <option value="COTTON">Cotton</option>
-                    <option value="SUGARCANE">Sugarcane</option>
-                    <option value="MAIZE">Maize</option>
-                    <option value="GRAM">Gram</option>
-                    <option value="OTHERS">Others</option>
+                    <option value="Tractor">Tractor</option>
+                    <option value="Rotavator">Rotavator</option>
+                    <option value="Cultivator">Cultivator</option>
+                    <option value="Plough">Plough</option>
+                    <option value="Seed Drill">Seed Drill</option>
+                    <option value="Combine Harvester">Combine Harvester</option>
+                    <option value="Thresher">Thresher</option>
+                    <option value="Power Sprayer">Power Sprayer</option>
+                    <option value="Laser Land Leveler">Laser Land Leveler</option>
+                    <option value="Baler">Baler</option>
+                    <option value="Trailer / Trolley">Trailer / Trolley</option>
+                    <option value="Others">Others</option>
                   </select>
                   <input
                     required
