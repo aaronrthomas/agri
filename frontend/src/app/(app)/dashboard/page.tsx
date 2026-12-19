@@ -17,6 +17,7 @@ import {
   RefreshCw,
   ArrowRight,
   Clock,
+  Download,
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -58,6 +59,18 @@ export default function DashboardPage() {
   const { isManager } = useAuth();
   const [data, setData] = useState<AnalyticsOverview | null>(null);
   const [alerts, setAlerts] = useState<Booking[]>([]);
+  const [period, setPeriod] = useState<'ALL' | 'TODAY' | 'WEEK' | 'SEASON'>('ALL');
+  const [periodStats, setPeriodStats] = useState<{
+    financials?: {
+      totalRevenue?: number;
+      totalCollected?: number;
+      totalOutstandingDues?: number;
+      fuelExpenses?: number;
+      maintenanceExpenses?: number;
+      netProfit?: number;
+    };
+    bookings?: { pending?: number; completed?: number; total?: number };
+  } | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -65,18 +78,21 @@ export default function DashboardPage() {
     setLoading(true);
     setError(null);
     try {
-      const [overview, mntAlerts] = await Promise.all([
+      const qs = period === 'ALL' ? '' : `?preset=${period}`;
+      const [overview, mntAlerts, stats] = await Promise.all([
         apiRequest<AnalyticsOverview>('/api/analytics/overview'),
         apiRequest<Booking[]>('/api/alerts/maintenance'),
+        apiRequest<Record<string, unknown>>(`/api/dashboard/stats${qs}`).catch(() => null),
       ]);
       setData(overview);
       setAlerts(mntAlerts);
+      setPeriodStats(stats as typeof periodStats);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Failed to load dashboard analytics');
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [period]);
 
   useEffect(() => {
     if (isManager) load();
@@ -127,18 +143,91 @@ export default function DashboardPage() {
     Outstanding: Math.round(Number(v.outstanding_paise) / 100),
   }));
 
+  const downloadReportCsv = () => {
+    const fin = periodStats?.financials;
+    const rows: string[][] = [
+      ['Dharti Agri Rentals Report', `Period: ${period}`, `Generated: ${new Date().toISOString()}`],
+      [],
+      ['Metric', 'Value'],
+      ['Total Farmers', String(data.farmer_count)],
+      ['Total Equipment', String(data.equipment_count)],
+      ['Active Bookings', String(data.active_booking_count)],
+      ['Completed Jobs', String(periodStats?.bookings?.completed ?? data.completed_job_count)],
+      ['Total Billed (INR)', String(fin?.totalRevenue ?? (Number(data.billing.billed_paise) / 100).toFixed(2))],
+      ['Total Collected (INR)', String(fin?.totalCollected ?? (Number(data.billing.collected_paise) / 100).toFixed(2))],
+      ['Outstanding Dues (INR)', String(fin?.totalOutstandingDues ?? (Number(data.billing.outstanding_paise) / 100).toFixed(2))],
+      ['Fuel Expense (INR)', String(fin?.fuelExpenses ?? (Number(data.fuel_expense_paise) / 100).toFixed(2))],
+      ['Maintenance Cost (INR)', String(fin?.maintenanceExpenses ?? (Number(data.maintenance_cost_paise) / 100).toFixed(2))],
+      [],
+      ['Village Dues', 'Outstanding (INR)'],
+      ...data.village_dues.map((v) => [v.village, (Number(v.outstanding_paise) / 100).toFixed(2)]),
+      [],
+      ['Equipment Utilization', 'Revenue (INR)', 'Hours'],
+      ...data.equipment_utilization.map((e) => [
+        e.name,
+        (Number((e as unknown as { revenue_paise?: string | number }).revenue_paise ?? 0) / 100).toFixed(2),
+        String((e as unknown as { hours?: string | number }).hours ?? 0),
+      ]),
+    ];
+    const csv = rows
+      .map((r) => r.map((cell) => `"${String(cell ?? '').replace(/"/g, '""')}"`).join(','))
+      .join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `dharti-report-${period.toLowerCase()}-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   return (
     <div className="space-y-6">
       <PageHeader
         title="Dashboard"
         subtitle="Live operational metrics, fleet status, billing and alerts for Dharti Agri Rentals"
         actions={
-          <button type="button" onClick={load} className={btnSecondary}>
-            <RefreshCw className="w-4 h-4" />
-            Refresh
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex rounded-xl border border-slate-200 bg-white p-0.5 text-xs font-medium">
+              {(['ALL', 'TODAY', 'WEEK', 'SEASON'] as const).map((p) => (
+                <button
+                  key={p}
+                  type="button"
+                  onClick={() => setPeriod(p)}
+                  className={`px-3 py-1.5 rounded-lg cursor-pointer transition-colors ${
+                    period === p ? 'bg-emerald-700 text-white' : 'text-slate-600 hover:bg-slate-100'
+                  }`}
+                >
+                  {p === 'ALL' ? 'All Time' : p === 'TODAY' ? 'Today' : p === 'WEEK' ? 'This Week' : 'This Season'}
+                </button>
+              ))}
+            </div>
+            <button type="button" onClick={downloadReportCsv} className={btnSecondary}>
+              <Download className="w-4 h-4" />
+              Export CSV
+            </button>
+            <button type="button" onClick={load} className={btnSecondary}>
+              <RefreshCw className="w-4 h-4" />
+              Refresh
+            </button>
+          </div>
         }
       />
+
+      {period !== 'ALL' && periodStats?.financials && (
+        <Card className="px-5 py-3.5 bg-emerald-50/70 border-emerald-200">
+          <div className="flex flex-wrap items-center gap-6 text-xs text-emerald-950">
+            <span className="font-semibold uppercase tracking-wider text-emerald-800">
+              {period === 'TODAY' ? 'Today' : period === 'WEEK' ? 'This Week' : 'This Season'} Summary
+            </span>
+            <span>Revenue: <strong>₹{Number(periodStats.financials.totalRevenue ?? 0).toFixed(2)}</strong></span>
+            <span>Collected: <strong>₹{Number(periodStats.financials.totalCollected ?? 0).toFixed(2)}</strong></span>
+            <span>Outstanding: <strong>₹{Number(periodStats.financials.totalOutstandingDues ?? 0).toFixed(2)}</strong></span>
+            <span>Fuel: <strong>₹{Number(periodStats.financials.fuelExpenses ?? 0).toFixed(2)}</strong></span>
+            <span>Maintenance: <strong>₹{Number(periodStats.financials.maintenanceExpenses ?? 0).toFixed(2)}</strong></span>
+          </div>
+        </Card>
+      )}
 
       {/* Primary KPI Grid */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">

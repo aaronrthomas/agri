@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
-import { Plus, AlertTriangle, CalendarClock, Loader2 } from 'lucide-react';
+import { Plus, AlertTriangle, CalendarClock, Loader2, Phone, MessageCircle, Bell } from 'lucide-react';
 import { apiRequest, ApiError } from '@/lib/api';
 import { formatDateTime, formatINR, localInputToISO, toLocalDateTimeInput } from '@/lib/format';
 import { useAuth } from '@/context/AuthContext';
@@ -53,6 +53,29 @@ export default function MaintenancePage() {
 
   const [reschedTarget, setReschedTarget] = useState<Booking | null>(null);
   const [reschedForm, setReschedForm] = useState({ start_at: '', end_at: '', equipment_id: '', operator_id: '' });
+  const [notifyingId, setNotifyingId] = useState<string | null>(null);
+
+  const onNotifyWaitingFarmer = async (bk: Booking) => {
+    setNotifyingId(bk.id);
+    try {
+      await apiRequest('/api/notifications', {
+        method: 'POST',
+        body: {
+          type: 'MACHINE_BREAKDOWN',
+          channel: 'IN_APP',
+          recipientFarmerId: bk.farmer_id || null,
+          recipientPhone: bk.farmer_phone || null,
+          title: `Delay Alert: ${bk.equipment_name}`,
+          message: `Namaste ${bk.farmer_name}, ${bk.equipment_name} is temporarily under repair. Your booking ${bk.code} may be rescheduled — our team will confirm the new slot shortly.`,
+        },
+      });
+      toast.success(`Breakdown alert queued for ${bk.farmer_name}`);
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : 'Failed to send alert');
+    } finally {
+      setNotifyingId(null);
+    }
+  };
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -206,14 +229,45 @@ export default function MaintenancePage() {
                     {bk.farmer_name} ({bk.farmer_village}) · {bk.farmer_phone} · {formatDateTime(bk.start_at)} → {formatDateTime(bk.end_at)}
                   </p>
                 </div>
-                {bk.status === 'confirmed' ? (
-                  <button type="button" onClick={() => openReschedule(bk)} className={`${btnPrimary} text-xs py-1.5`}>
-                    <CalendarClock className="w-4 h-4" />
-                    Reschedule Booking
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {bk.farmer_phone && (
+                    <>
+                      <a
+                        href={`tel:+91${String(bk.farmer_phone).replace(/\D/g, '').slice(-10)}`}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50"
+                      >
+                        <Phone className="w-3.5 h-3.5" /> Call
+                      </a>
+                      <a
+                        href={`https://wa.me/91${String(bk.farmer_phone).replace(/\D/g, '').slice(-10)}?text=${encodeURIComponent(
+                          `Namaste ${bk.farmer_name}, ${bk.equipment_name} has a temporary breakdown. Your booking ${bk.code} will be updated/rescheduled shortly.`,
+                        )}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-emerald-200 bg-emerald-50 text-xs font-medium text-emerald-800 hover:bg-emerald-100"
+                      >
+                        <MessageCircle className="w-3.5 h-3.5" /> WhatsApp
+                      </a>
+                    </>
+                  )}
+                  <button
+                    type="button"
+                    disabled={notifyingId === bk.id}
+                    onClick={() => onNotifyWaitingFarmer(bk)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-amber-200 bg-amber-50 text-xs font-medium text-amber-800 hover:bg-amber-100 cursor-pointer"
+                  >
+                    {notifyingId === bk.id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Bell className="w-3.5 h-3.5" />}
+                    Notify
                   </button>
-                ) : (
-                  <StatusBadge status="overdue" label="In Progress" />
-                )}
+                  {bk.status === 'confirmed' ? (
+                    <button type="button" onClick={() => openReschedule(bk)} className={`${btnPrimary} text-xs py-1.5`}>
+                      <CalendarClock className="w-4 h-4" />
+                      Reschedule Booking
+                    </button>
+                  ) : (
+                    <StatusBadge status="overdue" label="In Progress" />
+                  )}
+                </div>
               </div>
             ))}
           </div>

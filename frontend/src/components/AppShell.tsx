@@ -24,6 +24,8 @@ import {
   Sprout,
   Bell,
   ExternalLink,
+  Landmark,
+  Wallet,
 } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import { apiRequest } from '@/lib/api';
@@ -46,6 +48,8 @@ const NAV_ITEMS: NavItem[] = [
   { href: '/equipment', label: 'Fleet', icon: Tractor, roles: ['owner', 'manager', 'staff', 'operator'], primary: true },
   { href: '/fields', label: 'Fields', icon: MapPin, roles: ['owner', 'manager', 'staff'] },
   { href: '/operators', label: 'Operators', icon: HardHat, roles: ['owner', 'manager', 'staff'] },
+  { href: '/operator-pay', label: 'Operator Pay', icon: Wallet, roles: ['owner', 'manager', 'staff'] },
+  { href: '/subsidies', label: 'Subsidies', icon: Landmark, roles: ['owner', 'staff'] },
   { href: '/jobs', label: 'Jobs', icon: ClipboardCheck, roles: ['owner', 'manager', 'staff', 'operator'] },
   { href: '/fuel', label: 'Fuel Logs', icon: Fuel, roles: ['owner', 'manager', 'staff', 'operator'] },
   { href: '/maintenance', label: 'Maintenance', icon: Wrench, roles: ['owner', 'manager', 'staff'] },

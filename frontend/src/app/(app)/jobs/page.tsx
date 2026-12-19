@@ -2,8 +2,8 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
-import { CheckCircle2, ClipboardCheck, FileText, Loader2, PlayCircle } from 'lucide-react';
-import { apiRequest, ApiError } from '@/lib/api';
+import { CheckCircle2, ClipboardCheck, FileText, Loader2, PlayCircle, Camera, Sprout } from 'lucide-react';
+import { API_BASE_URL, apiRequest, ApiError, getToken } from '@/lib/api';
 import { formatDateTime, formatINR } from '@/lib/format';
 import { useAuth } from '@/context/AuthContext';
 import { useToast } from '@/context/ToastContext';
@@ -37,6 +37,8 @@ export default function JobsPage() {
   // Complete job modal
   const [completeTarget, setCompleteTarget] = useState<Job | null>(null);
   const [saving, setSaving] = useState(false);
+  const [photoFiles, setPhotoFiles] = useState<File[]>([]);
+  const [strawPromptJob, setStrawPromptJob] = useState<Job | null>(null);
   const [form, setForm] = useState({
     end_meter: '',
     area_acres: '',
@@ -146,9 +148,28 @@ export default function JobsPage() {
           operatorRemarks: form.notes.trim() || null,
         },
       });
+      if (photoFiles.length > 0) {
+        const fd = new FormData();
+        photoFiles.forEach((f) => fd.append('photos', f));
+        fd.append('caption', `Completed field photo — ${completeTarget.farmer_name || ''}`);
+        const token = getToken();
+        const upRes = await fetch(`${API_BASE_URL}/api/jobs/${completeTarget.id}/photos`, {
+          method: 'POST',
+          headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+          body: fd,
+        });
+        if (!upRes.ok) {
+          toast.error('Job submitted, but field photo upload failed');
+        }
+      }
+      const completedSnapshot = completeTarget;
       setCompleteTarget(null);
-      if (form.farmer_confirmed) await confirmByFarmer(completeTarget.id);
+      setPhotoFiles([]);
+      if (form.farmer_confirmed) await confirmByFarmer(completedSnapshot.id);
       toast.success('Job completed and equipment meter updated!');
+      if (/harvest|combine/i.test(String(completedSnapshot.equipment_name || ''))) {
+        setStrawPromptJob(completedSnapshot);
+      }
     } catch (err) {
       toast.error(err instanceof ApiError ? err.message : 'Failed to complete job');
     } finally {
@@ -465,6 +486,23 @@ export default function JobsPage() {
             />
             Farmer confirmed completed work and readings
           </label>
+          <InputField label="Field Completion Photos (optional)">
+            <label className="flex items-center gap-2 rounded-xl border border-dashed border-slate-300 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-600 hover:bg-slate-100 cursor-pointer">
+              <Camera className="w-4 h-4 text-emerald-700" />
+              <span>
+                {photoFiles.length > 0
+                  ? `${photoFiles.length} photo(s) selected`
+                  : 'Upload photos of finished field'}
+              </span>
+              <input
+                type="file"
+                accept="image/*"
+                multiple
+                className="hidden"
+                onChange={(e) => setPhotoFiles(Array.from(e.target.files || []))}
+              />
+            </label>
+          </InputField>
           <InputField label="Completion Notes">
             <textarea
               rows={2}
@@ -484,6 +522,38 @@ export default function JobsPage() {
             </button>
           </div>
         </form>
+      </Modal>
+
+      {/* Post-harvest Straw Reaper Prompt */}
+      <Modal
+        open={Boolean(strawPromptJob)}
+        onClose={() => setStrawPromptJob(null)}
+        title="Book a Straw Reaper?"
+        subtitle="Prevent stubble burning and protect MSP / Kisan Samman Nidhi eligibility"
+      >
+        <div className="space-y-4">
+          <div className="rounded-xl bg-amber-50 border border-amber-200 p-4 text-sm text-amber-900 flex items-start gap-3">
+            <Sprout className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" />
+            <div>
+              <p className="font-semibold">Harvest completed for {strawPromptJob?.farmer_name}</p>
+              <p className="text-xs mt-1 text-amber-800">
+                Offer a follow-up straw reaper booking right away so crop residue is cleared without burning.
+              </p>
+            </div>
+          </div>
+          <div className="flex justify-end gap-2">
+            <button type="button" onClick={() => setStrawPromptJob(null)} className={btnSecondary}>
+              Not now
+            </button>
+            <Link
+              href="/bookings"
+              onClick={() => setStrawPromptJob(null)}
+              className={btnPrimary}
+            >
+              Book Straw Reaper
+            </Link>
+          </div>
+        </div>
       </Modal>
 
       {/* Verify/Edit Unbilled Job Modal */}
