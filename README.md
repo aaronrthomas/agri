@@ -25,7 +25,9 @@
 11. **Spare Parts Inventory** — Stock tracking, reorder thresholds, low-stock alerts, atomic usage deduction & usage history.
 12. **Billing & Invoicing** — Auto-calculated from verified jobs using the booking's agreed rate, authorized discounts (owner/manager only), duplicate invoice prevention, printable receipt layout.
 13. **Payments & Credit Management** — Partial & full payments (`cash`, `upi`, `credit_adjustment`), over-payment prevention, paid/partial/unpaid statuses, payment history.
-14. **Analytics Dashboard** — 12 live KPI cards + Recharts charts (6-month revenue vs costs, fleet status donut, booking status bar, village outstanding dues) + equipment utilization table + alert panels.
+14. **Analytics Dashboard** — Today / week / season / all-time filter for revenue, costs, jobs and income minus cost per machine; live fleet, stock and dues cards; Recharts charts; CSV report download.
+15. **Operator Pay** — Unpaid hours and wages per operator (hourly, daily or monthly), bonus and deduction, payment history; the same work or month cannot be paid twice.
+16. **Subsidy Claims** — Claim amount from purchase cost and percentage, application details, status, money received and pending.
 
 ## Local Setup
 

@@ -71,6 +71,7 @@ export interface Equipment {
   current_farmer_name?: string | null;
   service_overdue?: boolean;
   completed_jobs?: number;
+  purchase_cost_paise?: string | null;
   total_fuel_cost_paise?: string;
   total_fuel_litres?: string;
   created_at: string;
@@ -97,6 +98,51 @@ export interface Operator {
   linked_user_email?: string | null;
   active_bookings_count?: number;
   completed_jobs_count?: number;
+  wage_type: WageType;
+  /** Per hour, day or month, depending on wage_type */
+  wage_rate_paise: string;
+  unpaid_hours: string;
+  unpaid_wage_paise: string;
+  unpaid_from: string | null;
+  unpaid_to: string | null;
+  paid_until: string | null;
+}
+
+export type WageType = 'HOURLY' | 'DAILY' | 'MONTHLY_SALARY';
+
+export interface OperatorPayment {
+  id: string;
+  code: string;
+  operator_name: string;
+  period_start: string;
+  period_end: string;
+  hours: string;
+  base_paise: string;
+  bonus_paise: string;
+  deduction_paise: string;
+  net_paise: string;
+  method: string;
+  reference: string | null;
+  status: string;
+  paid_at: string | null;
+}
+
+export interface SubsidyClaim {
+  id: string;
+  code: string;
+  equipment_name: string;
+  scheme_name: string;
+  eligibility_basis: string;
+  purchase_cost_paise: string;
+  subsidy_percent: number;
+  claim_paise: string;
+  received_paise: string;
+  pending_paise: string;
+  application_ref: string | null;
+  application_date: string | null;
+  approval_date: string | null;
+  status: string;
+  remarks: string | null;
 }
 
 export interface Booking {
@@ -365,6 +411,8 @@ export interface AnalyticsOverview {
     collected_paise: string;
     outstanding_paise: string;
   };
+  /** Days in the period so far */
+  period_days: number;
   equipment_utilization: {
     id: string;
     name: string;
@@ -372,9 +420,12 @@ export interface AnalyticsOverview {
     status: EquipmentStatus;
     engine_hours: string;
     jobs_completed: number;
+    days_worked: number;
     hours_worked: string;
     revenue_paise: string;
     fuel_cost_paise: string;
+    maintenance_cost_paise: string;
+    profit_paise: string;
   }[];
   monthly_revenue: {
     label: string;

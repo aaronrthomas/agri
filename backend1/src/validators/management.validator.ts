@@ -93,6 +93,7 @@ export const updateSubsidySchema = z.object({
   status: z.nativeEnum(SubsidyStatus).optional(),
   amountReceived: z.coerce.number().min(0).optional(),
   applicationRef: z.string().max(120).optional().nullable(),
+  applicationDate: z.string().optional().nullable(),
   approvalDate: z.string().optional().nullable(),
   remarks: z.string().optional().nullable(),
 });
