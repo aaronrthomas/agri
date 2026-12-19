@@ -15,7 +15,17 @@ const jobTabs = [
 const ranges: TimeRange[] = ['This week', 'This month', 'This year'];
 
 export function DashboardView() {
-  const { sharedJobs, timeRange, setTimeRange, navigate, triggerAction } = useApp();
+  const { sharedJobs, liveDashboard, liveFarmers, timeRange, setTimeRange, navigate, triggerAction } = useApp();
+  const displayFarmers = liveFarmers && liveFarmers.length > 0 ? liveFarmers : farmers;
+  const totalRevenue = liveDashboard ? liveDashboard.financials.totalRevenue : 284650;
+  const totalOutstanding = liveDashboard ? liveDashboard.financials.totalOutstandingDues : 142800;
+  const activeJobsCount = liveDashboard ? liveDashboard.bookings.pending : 24;
+  const totalFleet = liveDashboard ? liveDashboard.equipment.total : 17;
+  const availableFleet = liveDashboard ? liveDashboard.equipment.available : 9;
+  const inUseFleet = liveDashboard ? liveDashboard.equipment.currentlyRented : 5;
+  const maintFleet = liveDashboard ? liveDashboard.equipment.underMaintenance : 3;
+  const availabilityPct = totalFleet > 0 ? Math.round((availableFleet / totalFleet) * 100) : 0;
+  const totalFarmersCount = liveDashboard ? liveDashboard.farmers.totalRegistered : 1204;
   const [activeTab, setActiveTab] = useState<'all' | 'scheduled' | 'progress'>('all');
   const [selectedJobId, setSelectedJobId] = useState<string>(sharedJobs[0]?.id || 'BK-2481');
   const [search, setSearch] = useState('');
@@ -75,19 +85,19 @@ export function DashboardView() {
             <div className="obs-metric-block">
               <span className="obs-label">Total revenue</span>
               <strong className="obs-big-num">
-                <span className="obs-currency">₹</span>2,84,650<small>.00</small>
+                <span className="obs-currency">₹</span>{Math.round(totalRevenue).toLocaleString('en-IN')}<small>.00</small>
               </strong>
             </div>
             <div className="obs-metric-block">
               <span className="obs-label">Outstanding payments</span>
               <strong className="obs-big-num">
-                <span className="obs-currency">₹</span>1,42,800<small>.00</small>
+                <span className="obs-currency">₹</span>{Math.round(totalOutstanding).toLocaleString('en-IN')}<small>.00</small>
               </strong>
             </div>
             <div className="obs-metric-block">
-              <span className="obs-label">Active bookings</span>
+              <span className="obs-label">Pending bookings</span>
               <strong className="obs-big-num">
-                24 <small className="obs-unit">jobs</small>
+                {activeJobsCount} <small className="obs-unit">jobs</small>
               </strong>
             </div>
           </div>
@@ -102,7 +112,7 @@ export function DashboardView() {
                 <span className="obs-striped-fill" style={{ width: '58%' }} />
               </div>
               <div className="obs-avatar-stack">
-                {farmers.slice(0, 4).map((f) => (
+                {displayFarmers.slice(0, 4).map((f) => (
                   <span key={f.id} className="obs-stack-dot" title={f.name}>
                     {f.initials}
                   </span>
@@ -149,10 +159,10 @@ export function DashboardView() {
         <div className="obs-card obs-payout-card">
           <div className="obs-payout-head">
             <div>
-              <span className="obs-label">Fleet availability · 17 machines</span>
+              <span className="obs-label">Fleet availability · {totalFleet} machines</span>
               <div className="obs-payout-value">
                 <strong className="obs-big-num">
-                  53<small className="obs-unit">%</small>
+                  {availabilityPct}<small className="obs-unit">%</small>
                 </strong>
                 <span className="obs-tag-dark">+12.5%</span>
               </div>
@@ -169,15 +179,15 @@ export function DashboardView() {
 
           <div className="obs-payout-channels">
             <div className="obs-channel-tile">
-              <small>5 units</small>
+              <small>{inUseFleet} units</small>
               <span>In use</span>
             </div>
             <div className="obs-channel-tile lime">
-              <small>9 units</small>
+              <small>{availableFleet} units</small>
               <span>Available</span>
             </div>
             <div className="obs-channel-tile">
-              <small>3 units</small>
+              <small>{maintFleet} units</small>
               <span>Service</span>
             </div>
             <button
@@ -214,7 +224,7 @@ export function DashboardView() {
           type="button"
           onClick={() => navigate('farmers')}
         >
-          <span>1,204 farmers</span>
+          <span>{totalFarmersCount.toLocaleString('en-IN')} farmers</span>
           <Icon name="users" />
         </button>
         <label className="obs-filter-search">

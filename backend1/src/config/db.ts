@@ -1,13 +1,28 @@
 import { Pool, PoolClient, QueryResult, QueryResultRow } from 'pg';
+import { Pool as NeonPool, neonConfig } from '@neondatabase/serverless';
+import ws from 'ws';
 import { env } from './env';
 import { logger } from './logger';
 
-export const pool = new Pool({
-  connectionString: env.DATABASE_URL,
-  max: 20,
-  idleTimeoutMillis: 30000,
-  connectionTimeoutMillis: 5000,
-});
+const isNeonHost = env.DATABASE_URL.includes('.neon.tech');
+
+if (isNeonHost) {
+  neonConfig.webSocketConstructor = ws;
+}
+
+export const pool: Pool = isNeonHost
+  ? (new NeonPool({
+      connectionString: env.DATABASE_URL,
+      max: 20,
+      idleTimeoutMillis: 30000,
+      connectionTimeoutMillis: 10000,
+    }) as unknown as Pool)
+  : new Pool({
+      connectionString: env.DATABASE_URL,
+      max: 20,
+      idleTimeoutMillis: 30000,
+      connectionTimeoutMillis: 5000,
+    });
 
 pool.on('error', (err) => {
   logger.error('Unexpected PostgreSQL pool error', { error: err.message });

@@ -24,11 +24,29 @@ const secondaryIcons: Array<{ page: AdminPageKey; label: string; icon: string }>
 ];
 
 export function Topbar() {
-  const { role, page, setCommandPaletteOpen, navigate, triggerAction } = useApp();
+  const {
+    role,
+    page,
+    apiStatus,
+    authUser,
+    setCommandPaletteOpen,
+    setLoginModalOpen,
+    navigate,
+    triggerAction,
+  } = useApp();
 
   if (role !== 'admin') return null;
 
   const user = roleUsers[role];
+  const apiLabel =
+    authUser
+      ? `Live: ${authUser.username}`
+      : apiStatus === 'connected'
+        ? 'API Ready · Sign in'
+        : apiStatus === 'offline'
+          ? 'Demo mode (API offline)'
+          : 'Checking API...';
+  const dotColor = authUser ? '#a3e635' : apiStatus === 'connected' ? '#38bdf8' : '#f59e0b';
 
   return (
     <header className="obs-topbar">
@@ -99,6 +117,24 @@ export function Topbar() {
       </nav>
 
       <div className="obs-topbar-right">
+        <button
+          className="obs-outline-pill"
+          type="button"
+          title={`Backend status: ${apiLabel}`}
+          onClick={() => setLoginModalOpen(true)}
+          style={{ gap: 8, padding: '6px 12px', fontSize: 12, whiteSpace: 'nowrap' }}
+        >
+          <span
+            style={{
+              width: 7,
+              height: 7,
+              borderRadius: '50%',
+              background: dotColor,
+              display: 'inline-block',
+            }}
+          />
+          <span>{apiLabel}</span>
+        </button>
         <button
           className="obs-circle-btn obs-notif-btn"
           type="button"

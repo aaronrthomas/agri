@@ -2,16 +2,26 @@ import fs from 'fs';
 import path from 'path';
 import dotenv from 'dotenv';
 import { Pool } from 'pg';
+import { Pool as NeonPool, neonConfig } from '@neondatabase/serverless';
+import ws from 'ws';
 
 dotenv.config();
 
+function createPool(connectionString: string): Pool {
+  if (connectionString.includes('.neon.tech')) {
+    neonConfig.webSocketConstructor = ws;
+    return new NeonPool({ connectionString }) as unknown as Pool;
+  }
+  return new Pool({ connectionString });
+}
+
 async function runMigrations() {
-  const connectionString = process.env.DATABASE_URL;
+  const connectionString = process.env.DATABASE_URL_UNPOOLED || process.env.DATABASE_URL;
   if (!connectionString) {
-    throw new Error('DATABASE_URL environment variable is required');
+    throw new Error('DATABASE_URL or DATABASE_URL_UNPOOLED environment variable is required');
   }
 
-  const pool = new Pool({ connectionString });
+  const pool = createPool(connectionString);
   const client = await pool.connect();
 
   try {

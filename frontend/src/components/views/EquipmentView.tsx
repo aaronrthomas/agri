@@ -8,12 +8,17 @@ import { StatusPill } from '../StatusPill';
 const filters = ['all', 'available', 'in use', 'maintenance', 'repair'];
 
 export function EquipmentView() {
-  const { equipmentFilter, setEquipmentFilter, openDrawer, triggerAction } = useApp();
+  const { liveEquipment, liveDashboard, equipmentFilter, setEquipmentFilter, openDrawer, triggerAction } = useApp();
+  const displayEquipment = liveEquipment && liveEquipment.length > 0 ? liveEquipment : equipmentList;
+  const totalFleet = liveDashboard ? liveDashboard.equipment.total : 17;
+  const availableFleet = liveDashboard ? liveDashboard.equipment.available : 9;
+  const inUseFleet = liveDashboard ? liveDashboard.equipment.currentlyRented : 5;
+  const maintFleet = liveDashboard ? liveDashboard.equipment.underMaintenance : 3;
 
   const filtered =
     equipmentFilter === 'all'
-      ? equipmentList
-      : equipmentList.filter((e) => e.status.toLowerCase().includes(equipmentFilter));
+      ? displayEquipment
+      : displayEquipment.filter((e) => e.status.toLowerCase().includes(equipmentFilter));
 
   return (
     <section className="page-section">
@@ -40,7 +45,7 @@ export function EquipmentView() {
           <div>
             <small>Available now</small>
             <strong>
-              9 <em>of 17</em>
+              {availableFleet} <em>of {totalFleet}</em>
             </strong>
           </div>
         </div>
@@ -51,7 +56,7 @@ export function EquipmentView() {
           <div>
             <small>Currently in use</small>
             <strong>
-              5 <em>of 17</em>
+              {inUseFleet} <em>of {totalFleet}</em>
             </strong>
           </div>
         </div>
@@ -62,7 +67,7 @@ export function EquipmentView() {
           <div>
             <small>Maintenance due</small>
             <strong>
-              3 <em>units</em>
+              {maintFleet} <em>units</em>
             </strong>
           </div>
         </div>

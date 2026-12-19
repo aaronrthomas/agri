@@ -7,7 +7,10 @@ import { Icon } from '../Icon';
 import { StatusPill } from '../StatusPill';
 
 export function FarmersView() {
-  const { openDrawer, triggerAction } = useApp();
+  const { liveFarmers, liveDashboard, openDrawer, triggerAction } = useApp();
+  const displayFarmers = liveFarmers && liveFarmers.length > 0 ? liveFarmers : farmers;
+  const totalFarmersCount = liveDashboard ? liveDashboard.farmers.totalRegistered : 1204;
+  const totalOutstanding = liveDashboard ? liveDashboard.financials.totalOutstandingDues : 142800;
 
   return (
     <section className="page-section">
@@ -33,7 +36,7 @@ export function FarmersView() {
           </span>
           <div>
             <small>Total farmers</small>
-            <strong>1,204</strong>
+            <strong>{totalFarmersCount.toLocaleString('en-IN')}</strong>
           </div>
         </div>
         <div className="metric-chip">
@@ -60,7 +63,7 @@ export function FarmersView() {
           </span>
           <div>
             <small>Total outstanding</small>
-            <strong>₹1,42,800</strong>
+            <strong>{formatMoney(totalOutstanding)}</strong>
           </div>
         </div>
       </div>
@@ -102,7 +105,7 @@ export function FarmersView() {
               </tr>
             </thead>
             <tbody>
-              {farmers.map((f) => (
+              {displayFarmers.map((f) => (
                 <tr key={f.id} data-farmer={f.id}>
                   <td>
                     <div className="person-cell">
@@ -145,7 +148,7 @@ export function FarmersView() {
 
         <div className="pagination">
           <span>
-            Showing <strong>1–6</strong> of 1,204 farmers
+            Showing <strong>1–{displayFarmers.length}</strong> of {totalFarmersCount.toLocaleString('en-IN')} farmers
           </span>
           <div>
             <button className="icon-button" type="button">

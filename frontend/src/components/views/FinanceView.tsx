@@ -12,15 +12,17 @@ const invoiceTabs = [
 ] as const;
 
 export function FinanceView({ type = 'payments' }: { type?: 'payments' | 'invoices' | 'khata' }) {
-  const { navigate, triggerAction } = useApp();
+  const { liveInvoices, liveFarmers, navigate, triggerAction } = useApp();
+  const displayInvoices = liveInvoices && liveInvoices.length > 0 ? liveInvoices : invoices;
+  const displayFarmers = liveFarmers && liveFarmers.length > 0 ? liveFarmers : farmers;
   const [activeTab, setActiveTab] = useState<'all' | 'draft' | 'unpaid'>('unpaid');
-  const [selectedId, setSelectedId] = useState<string>(invoices[0].id);
+  const [selectedId, setSelectedId] = useState<string>(displayInvoices[0].id);
   const [search, setSearch] = useState('');
 
   const title =
     type === 'khata' ? 'Digital Khata' : type === 'invoices' ? 'Invoices' : 'Payments';
 
-  const filtered = invoices.filter((inv) => {
+  const filtered = displayInvoices.filter((inv) => {
     const matchesSearch =
       !search.trim() ||
       `${inv.id} ${inv.farmer} ${inv.job}`.toLowerCase().includes(search.toLowerCase());
@@ -31,9 +33,9 @@ export function FinanceView({ type = 'payments' }: { type?: 'payments' | 'invoic
   });
 
   const selectedInvoice =
-    filtered.find((inv) => inv.id === selectedId) || filtered[0] || invoices[0];
-  const selectedIndex = invoices.findIndex((inv) => inv.id === selectedInvoice.id);
-  const selectedFarmer = farmers[selectedIndex >= 0 ? selectedIndex : 0] || farmers[0];
+    filtered.find((inv) => inv.id === selectedId) || filtered[0] || displayInvoices[0];
+  const selectedIndex = displayInvoices.findIndex((inv) => inv.id === selectedInvoice.id);
+  const selectedFarmer = displayFarmers[selectedIndex >= 0 ? selectedIndex % displayFarmers.length : 0] || displayFarmers[0];
   const selectedJob = jobs[selectedIndex >= 0 ? selectedIndex : 0];
 
   const rentalPart = Math.round(selectedInvoice.amount * 0.65);
