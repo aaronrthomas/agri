@@ -475,6 +475,48 @@ export async function apiRequestWithMeta<T>(
     return { data: items as T, totalCount: env.meta?.total ?? items.length };
   }
 
+  // Create or update farmer (map { name, phone, village, district, notes } -> backend1 schema + resolve villageId)
+  if ((pathname === '/api/farmers' && method === 'POST') || (/^\/api\/farmers\/[^/]+$/.test(pathname) && method === 'PATCH')) {
+    const body = (opts.body || {}) as Record<string, unknown>;
+    const payload: Record<string, unknown> = {};
+    if (body.name !== undefined || body.fullName !== undefined) {
+      payload.fullName = String(body.fullName ?? body.name ?? '').trim();
+    }
+    if (body.phone !== undefined || body.mobileNumber !== undefined) {
+      payload.mobileNumber = String(body.mobileNumber ?? body.phone ?? '').trim();
+    }
+    if (body.notes !== undefined) {
+      payload.notes = body.notes ? String(body.notes).trim() : null;
+    }
+    if (body.villageId) {
+      payload.villageId = String(body.villageId);
+    } else if (typeof body.village === 'string' && body.village.trim()) {
+      const villageName = body.village.trim();
+      const district = String(body.district ?? 'Indore').trim() || 'Indore';
+      const vEnv = await rawFetch<Array<{ id: string; name: string }>>('/api/farmers/villages');
+      const existing = (Array.isArray(vEnv.data) ? vEnv.data : []).find(
+        (v) => v.name.toLowerCase() === villageName.toLowerCase(),
+      );
+      if (existing) {
+        payload.villageId = existing.id;
+      } else {
+        const created = await rawFetch<{ id: string }>('/api/farmers/villages', {
+          method: 'POST',
+          body: {
+            name: villageName,
+            district,
+            state: 'Madhya Pradesh',
+            bighaToAcreFactor: 0.62,
+            defaultTravelMins: 20,
+          },
+        });
+        payload.villageId = created.data!.id;
+      }
+    }
+    const env = await rawFetch<Record<string, unknown>>(pathname, { method, body: payload });
+    return { data: mapFarmer(env.data || {}) as T, totalCount: null };
+  }
+
   // Farmer detail
   if (/^\/api\/farmers\/[^/]+$/.test(pathname) && method === 'GET') {
     const env = await rawFetch<Record<string, unknown>>(pathname);
