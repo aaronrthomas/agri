@@ -2,10 +2,13 @@
 
 **Dharti Agri Rentals** full-stack platform built with **Next.js (TypeScript + Tailwind CSS + Recharts)**, **Node.js / Express.js**, and **PostgreSQL (`pg` + raw SQL migrations)**. No ORM (Prisma/Sequelize) or BaaS replacements are used.
 
-## Architecture
+## Project Structure
 
-- **`backend/`** — Express.js REST API, `node-postgres` (`pg`), raw SQL migrations, JWT + bcryptjs auth, Zod validation, integer-paise monetary arithmetic, PostgreSQL `btree_gist` exclusion constraints for zero double-bookings.
-- **`frontend/`** — Next.js App Router, TypeScript, Tailwind CSS, Recharts analytics dashboard, responsive green/white/neutral sidebar layout, printable itemized invoices.
+| Folder | What it is |
+| --- | --- |
+| [`backend1/`](backend1/README.md) | Express + TypeScript REST API, `pg` with raw SQL migrations, JWT auth, Zod validation. PostgreSQL `btree_gist` exclusion constraints prevent double-bookings. |
+| `frontend/` | Next.js App Router, TypeScript, Tailwind CSS, Recharts. Staff dashboard plus a customer portal at `/customer`. |
+| `neon.ts`, `.neon`, `package.json` | Neon CLI project config only. |
 
 ## Implemented Features
 
@@ -29,52 +32,45 @@
 ### 1. Database & Backend
 
 ```powershell
-# Ensure PostgreSQL is running and create database:
-# CREATE DATABASE agritech;
-
-cd backend
+cd backend1
 npm install
 Copy-Item .env.example .env
-# Edit backend/.env with your real DATABASE_URL, JWT_SECRET (32+ chars), ADMIN_PASSWORD (12+ chars)
+# Edit backend1/.env: set DATABASE_URL and JWT_ACCESS_SECRET (32+ chars)
 
-npm run migrate
-npm run seed:admin
-npm run seed:demo   # optional realistic Dharti Agri Rentals demo data
-npm run dev         # runs on http://localhost:4000
+docker compose up -d   # optional: local PostgreSQL 16
+npm run db:setup       # migrations + seed data
+npm run dev            # http://localhost:4000
 ```
 
-Check health: `http://localhost:4000/health`
+- Health check: `http://localhost:4000/health`
+- API docs (Swagger): `http://localhost:4000/api/docs`
+- Seeded logins are listed in [`backend1/README.md`](backend1/README.md). Change those passwords before deploying.
 
 ### 2. Frontend
 
 ```powershell
 cd frontend
 npm install
-# Create frontend/.env.local:
-# NEXT_PUBLIC_API_URL=http://localhost:4000
-
-npm run dev         # runs on http://localhost:3000
+Copy-Item .env.example .env.local
+npm run dev            # http://localhost:3000
 ```
 
-## Deployment Guide
+## Checks
 
-- **Database (Neon PostgreSQL):** Create a Neon project/database, copy its pooled connection string to Render's `DATABASE_URL`, and set `DATABASE_SSL=true`.
-- **Backend (Render):** Deploy `backend/` as a Web Service with `npm install`, start command `npm start` (run `npm run migrate` & `npm run seed:admin` during initial setup). Set `DATABASE_URL`, `DATABASE_SSL=true`, `TRUST_PROXY=true`, `JWT_SECRET`, and `FRONTEND_ORIGIN=https://<your-vercel-domain>`.
-- **Frontend (Vercel):** Deploy `frontend/` with `NEXT_PUBLIC_API_URL=https://<your-render-backend-url>`.
+```powershell
+cd backend1
+npm run typecheck
+npm test
 
-## Verified Test Results
+cd ../frontend
+npm run typecheck
+npm run build
+```
 
-Executed locally against an isolated **PostgreSQL 18.6** database:
-- All SQL migrations (`001_init.sql`, `002_booking_integrity.sql`, `003_enhancements.sql`) applied cleanly.
-- `npm run seed:admin` and `npm run seed:demo` executed cleanly.
-- Backend `node --test tests/*.test.js` passed **4/4** test suites (including full end-to-end PostgreSQL integration test covering health, auth, RBAC, field ownership, equipment/operator overlap exclusion constraints, rate locking, maintenance alerts & rescheduling, job verification, fuel validation, invoice math, discount authorization, over-payment guard, tool checkout/return refund, spare-parts atomic usage, historical delete protection, and analytics aggregation).
-- Frontend `npx tsc --noEmit` and `npx next build` verified (see final report).
+## Deployment
 
-## Remaining Limitations
+- **Database (Neon):** use the pooled connection string as `DATABASE_URL`. Optionally set `DATABASE_URL_UNPOOLED` for migrations and seeding.
+- **Backend (Render):** root directory `backend1`, build command `npm install --include=dev && npm run build`, start command `npm start`. Set `DATABASE_URL`, `JWT_ACCESS_SECRET` and `CORS_ORIGINS=https://<your-vercel-domain>`. Run `npm run db:setup` once.
+- **Frontend (Vercel):** root directory `frontend`, with `NEXT_PUBLIC_API_URL=https://<your-render-backend-url>`.
 
-- Field photo uploads currently store a URL string (`photo_url`) rather than uploading binary files to object storage.
-- Weather-triggered rescheduling, WhatsApp/SMS Hindi notifications, operator wages, EMI tracking, and harvester subsidy claims are planned future enhancements.
-- Report CSV/PDF export (beyond printable invoices) is not yet implemented.
-- Demo user passwords in `seed-demo.js` default to `DEMO_USER_PASSWORD` or `Dharti@12345` — only run `seed:demo` in development/demo environments.
-
-For full API endpoint documentation, see [`backend/README.md`](backend/README.md).
+Build output (`dist/`, `.next/`) is generated on deploy and is not committed.
