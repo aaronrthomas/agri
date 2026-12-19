@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import Link from 'next/link';
 import { Sprout, Lock, Mail, ArrowRight, Loader2, ShieldCheck, Tractor, IndianRupee } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import { ApiError } from '@/lib/api';
@@ -176,6 +177,15 @@ export default function LoginPage() {
                 )}
               </button>
             </form>
+            <div className="mt-5 pt-5 border-t border-slate-100 text-center">
+              <p className="text-xs text-slate-500 mb-2">Are you a farmer / customer looking to rent equipment?</p>
+              <Link
+                href="/customer"
+                className="inline-flex items-center justify-center gap-1.5 text-sm font-semibold text-emerald-700 hover:text-emerald-800"
+              >
+                Open Customer Portal <ArrowRight className="w-4 h-4" />
+              </Link>
+            </div>
           </div>
           <p className="text-center text-xs text-slate-400 mt-5">
             Connected to backend1 · Roles: Admin, Manager, Accountant &amp; Operator
