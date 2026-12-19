@@ -158,23 +158,24 @@ agritech-frontend/
 └── package.json
 ```
 
-**Backend**
+**Backend (implemented initial structure)**
 
 ```text
-agri/backend/
-├── src/
-│   ├── routes/
-│   ├── controllers/
-│   ├── services/
-│   ├── middleware/
-│   ├── validators/
-│   └── server.js
-├── prisma/
-│   ├── schema.prisma
-│   └── migrations/
-├── tests/
-├── .env.example
-└── package.json
+agri/
+└── backend/
+    ├── src/
+    │   ├── server.js
+    │   ├── routes.js
+    │   ├── db.js
+    │   ├── migrate.js
+    │   └── pricing.js
+    ├── sql/
+    │   └── 001_init.sql
+    ├── tests/
+    │   └── pricing.test.js
+    ├── .env.example
+    ├── package.json
+    └── README.md
 ```
 
 ## Local Backend Development
