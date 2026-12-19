@@ -415,6 +415,57 @@ export async function apiRequestWithMeta<T>(
     return { data: items as T, totalCount: items.length };
   }
 
+  // Create user
+  if (pathname === '/api/users' && method === 'POST') {
+    const body = (opts.body || {}) as Record<string, unknown>;
+    const roleMap: Record<string, string> = {
+      owner: 'ADMIN',
+      manager: 'MANAGER',
+      staff: 'ACCOUNTANT',
+      operator: 'OPERATOR',
+    };
+    const email = String(body.email ?? '').trim();
+    const rawUsername = String(body.username ?? (email.includes('@') ? email.split('@')[0] : email)).trim();
+    const payload = {
+      fullName: String(body.fullName ?? body.name ?? '').trim(),
+      username: rawUsername.replace(/[^a-zA-Z0-9_.-]/g, '_'),
+      email: email.includes('@') ? email : null,
+      mobileNumber: String(body.mobileNumber ?? '9000000000').trim(),
+      password: String(body.password ?? ''),
+      role: roleMap[String(body.role ?? 'staff').toLowerCase()] || String(body.role ?? 'ACCOUNTANT').toUpperCase(),
+      language: 'HI',
+    };
+    const env = await rawFetch<Record<string, unknown>>('/api/auth/users', { method: 'POST', body: payload });
+    return { data: mapUser(env.data || {}) as T, totalCount: null };
+  }
+
+  // Update / activate / deactivate user
+  if (/^\/api\/users\/[^/]+$/.test(pathname) && method === 'PATCH') {
+    const id = pathname.split('/').pop();
+    const body = (opts.body || {}) as Record<string, unknown>;
+    const roleMap: Record<string, string> = {
+      owner: 'ADMIN',
+      manager: 'MANAGER',
+      staff: 'ACCOUNTANT',
+      operator: 'OPERATOR',
+    };
+    const payload: Record<string, unknown> = {};
+    if (body.active !== undefined) payload.isActive = Boolean(body.active);
+    if (body.isActive !== undefined) payload.isActive = Boolean(body.isActive);
+    if (body.name !== undefined) payload.fullName = String(body.name).trim();
+    if (body.fullName !== undefined) payload.fullName = String(body.fullName).trim();
+    if (body.email !== undefined) payload.email = body.email;
+    if (body.mobileNumber !== undefined) payload.mobileNumber = body.mobileNumber;
+    if (body.role !== undefined) {
+      payload.role = roleMap[String(body.role).toLowerCase()] || String(body.role).toUpperCase();
+    }
+    const env = await rawFetch<Record<string, unknown>>(`/api/auth/users/${id}`, {
+      method: 'PATCH',
+      body: payload,
+    });
+    return { data: mapUser(env.data || {}) as T, totalCount: null };
+  }
+
   // Farmers list
   if (pathname === '/api/farmers' && method === 'GET') {
     const env = await rawFetch<Record<string, unknown>[]>(`/api/farmers${qs}`);
