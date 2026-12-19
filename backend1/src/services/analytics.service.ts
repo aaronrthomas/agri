@@ -329,20 +329,29 @@ export const subsidyService = {
     if (amountReceived > claimAmount) {
       throw new BadRequestError(`Received amount (₹${amountReceived}) cannot exceed claim amount (₹${claimAmount})`);
     }
-    const pendingAmount = roundMoney(claimAmount - amountReceived);
+        // Once money arrives, the amount decides whether the claim is partly or fully received
+    const { PARTIALLY_RECEIVED, RECEIVED, REJECTED, APPROVED } = SubsidyStatus;
+    let status: SubsidyStatus = data.status ?? existing.status;
+    if (status !== REJECTED) {
+      if (amountReceived > 0) status = amountReceived >= claimAmount ? RECEIVED : PARTIALLY_RECEIVED;
+      else if (status === RECEIVED || status === PARTIALLY_RECEIVED) status = APPROVED;
+    }
+    const pendingAmount = status === REJECTED ? 0 : roundMoney(claimAmount - amountReceived);
 
     return queryOne(
       `UPDATE subsidy_claims
-       SET status = COALESCE($1, status),
+       SET status = $1,
            application_ref = COALESCE($2, application_ref),
-           approval_date = COALESCE($3, approval_date),
-           remarks = COALESCE($4, remarks),
-           amount_received = $5,
-           pending_amount = $6,
+           application_date = COALESCE($3, application_date),
+           approval_date = COALESCE($4, approval_date),
+           remarks = COALESCE($5, remarks),
+           amount_received = $6,
+           pending_amount = $7,
            updated_at = NOW()
-       WHERE id = $7 RETURNING *`,
+       WHERE id = $8 RETURNING *`,
       [
-        data.status ?? null, data.applicationRef ?? null,
+        status, data.applicationRef ?? null,
+        data.applicationDate ? new Date(data.applicationDate) : null,
         data.approvalDate ? new Date(data.approvalDate) : null,
         data.remarks ?? null, amountReceived, pendingAmount, id,
       ],
