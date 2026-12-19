@@ -1,7 +1,7 @@
 import { query, queryOne, withTransaction } from '../config/db';
 import { EmploymentStatus, OperatorPaymentStatus, WageType } from '../types/enums';
 import { generateDocumentCode } from '../utils/codeGenerator';
-import { BadRequestError, NotFoundError } from '../utils/errors';
+import { BadRequestError, ConflictError, NotFoundError } from '../utils/errors';
 import { roundMoney, toNum } from '../utils/response';
 import { auditService } from './audit.service';
 import { deleteRecord } from './deleteRecord';
@@ -43,9 +43,16 @@ export const operatorService = {
               CASE WHEN e.id IS NOT NULL THEN json_build_object('id', e.id, 'equipmentCode', e.equipment_code, 'name', e.name, 'status', e.status) ELSE NULL END AS "defaultEquipment",
               (SELECT COUNT(*)::int FROM jobs j WHERE j.operator_id = o.id) AS "jobsCount",
               (SELECT COUNT(*)::int FROM jobs j WHERE j.operator_id = o.id AND j.status IN ('ASSIGNED', 'IN_PROGRESS')) AS "activeJobsCount",
-              (SELECT COUNT(*)::int FROM jobs j WHERE j.operator_id = o.id AND j.status = 'COMPLETED') AS "completedJobsCount"
+              (SELECT COUNT(*)::int FROM jobs j WHERE j.operator_id = o.id AND j.status = 'COMPLETED') AS "completedJobsCount",
+              unpaid.hours AS "unpaidHours", unpaid.wage AS "unpaidWage", unpaid.first AS "unpaidFrom", unpaid.last AS "unpaidTo",
+              (SELECT MAX(p.period_end) FROM operator_payments p WHERE p.operator_id = o.id AND p.status = 'PAID') AS "paidUntil"
        FROM operators o
        LEFT JOIN equipment e ON e.id = o.default_equipment_id
+       CROSS JOIN LATERAL (
+         SELECT COALESCE(SUM(hours_worked), 0) AS hours, COALESCE(SUM(calculated_wage), 0) AS wage,
+                MIN(work_date) AS first, MAX(work_date) AS last
+         FROM operator_work_logs WHERE operator_id = o.id AND is_settled = false
+       ) unpaid
        ${where}
        ORDER BY o.operator_code ASC`,
       values,
@@ -175,10 +182,24 @@ export const operatorService = {
     const end = new Date(data.periodEnd);
     if (end < start) throw new BadRequestError('periodEnd must be on or after periodStart');
 
-    const op = await queryOne<any>('SELECT * FROM operators WHERE id = $1', [data.operatorId]);
-    if (!op) throw new NotFoundError('Operator not found');
+    
 
     return withTransaction(async (client) => {
+      // The lock stops a double click from paying the same hours twice
+      const op = await queryOne<any>('SELECT * FROM operators WHERE id = $1 FOR UPDATE', [data.operatorId], client);
+      if (!op) throw new NotFoundError('Operator not found');
+      const isSalaried = op.wage_type === WageType.MONTHLY_SALARY;
+
+      if (isSalaried) {
+        const paid = await queryOne<{ payment_code: string }>(
+          `SELECT payment_code FROM operator_payments
+           WHERE operator_id = $1 AND status = 'PAID' AND period_start <= $3 AND period_end >= $2 LIMIT 1`,
+          [data.operatorId, start, end],
+          client,
+        );
+        if (paid) throw new ConflictError(`Salary for this period is already paid (${paid.payment_code})`);
+      }
+
       const logsRes = await query<any>(
         `SELECT id, hours_worked, calculated_wage FROM operator_work_logs
          WHERE operator_id = $1 AND is_settled = false AND work_date >= $2 AND work_date <= $3`,
@@ -187,11 +208,11 @@ export const operatorService = {
       );
       const logs = logsRes.rows;
       const totalHours = roundMoney(logs.reduce((a, l) => a + toNum(l.hours_worked), 0));
-      const baseAmount =
-        op.wage_type === WageType.MONTHLY_SALARY
-          ? roundMoney(toNum(op.base_salary))
-          : roundMoney(logs.reduce((a, l) => a + toNum(l.calculated_wage), 0));
-      const netAmount = roundMoney(Math.max(0, baseAmount + data.bonusAmount - data.deductionAmount));
+      const wages = logs.reduce((a, l) => a + toNum(l.calculated_wage), 0);
+      const baseAmount = roundMoney(wages + (isSalaried ? toNum(op.base_salary) : 0));
+      const netAmount = roundMoney(baseAmount + data.bonusAmount - data.deductionAmount);
+      if (netAmount <= 0) throw new BadRequestError('Nothing to pay: no unpaid wages in this period, or the deduction is too large');
+        
       const paymentCode = await generateDocumentCode(client, 'OPAY');
 
       const payment = await queryOne<any>(
