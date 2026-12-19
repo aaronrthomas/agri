@@ -147,15 +147,18 @@ export default function InvoicesPage() {
       toast.error('Payment amount must be greater than zero');
       return;
     }
+    const paymentMethod =
+      payForm.method === 'credit_adjustment' ? 'ADJUSTMENT' : payForm.method.toUpperCase();
     setSaving(true);
     try {
       await apiRequest('/api/payments', {
         method: 'POST',
         body: {
-          invoice_id: Number(payTarget.id),
-          amount_paise: amt,
-          method: payForm.method,
-          reference: payForm.reference.trim() || null,
+          farmerId: String(payTarget.farmer_id),
+          invoiceId: String(payTarget.id),
+          amountPaid: amt / 100,
+          paymentMethod,
+          transactionRef: payForm.reference.trim() || null,
         },
       });
       toast.success('Payment recorded!');

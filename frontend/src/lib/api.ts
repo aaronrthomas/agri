@@ -310,7 +310,7 @@ function mapInvoice(inv: Row) {
     rate_paise: rupeesToPaise(inv.rental_amount ?? inv.total_amount ?? 0),
     discount_paise: rupeesToPaise(inv.discount_amount ?? 0),
     created_at: String(inv.invoice_date ?? inv.created_at ?? new Date().toISOString()),
-    farmer_id: String(farmer.id ?? inv.farmer_id ?? ''),
+    farmer_id: String(farmer.id ?? inv.farmer_id ?? inv.farmerId ?? ''),
     farmer_name: String(farmer.fullName ?? inv.farmer_name ?? '—'),
     farmer_phone: String(farmer.mobileNumber ?? inv.farmer_mobile ?? ''),
     farmer_village: String(inv.village_name ?? '—'),
