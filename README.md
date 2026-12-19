@@ -2,7 +2,7 @@
 
 > A unified platform to manage agricultural machinery rentals, from a farmer's first booking request to job completion, payment collection, and equipment maintenance.
 
-**Status:** 🚧 Planning / under development. Features and APIs below describe the intended system and are not yet implemented.
+**Status:** 🚧 Initial backend scaffold implemented. Many integrations and workflows are still planned. PostgreSQL database and complete end-to-end tests are not yet verified.
 
 ## Overview
 
@@ -94,7 +94,7 @@ The planned solution uses **two separate GitHub repositories** connected through
 | Charts | Recharts | Frontend |
 | Testing | Unit, API and integration tests | CI / local |
 
-**Repository note:** This repository, [`aaronrthomas/agri`](https://github.com/aaronrthomas/agri), is the project landing page. The frontend and backend repository links will be added when created.
+**Repository note:** This repository, [`pathrossse/agri`](https://github.com/pathrossse/agri), contains the backend under `backend/`. The frontend will live in a separate repository.
 
 ## System Architecture
 
@@ -107,7 +107,7 @@ flowchart TD
     B --> J[Jobs, Fuel & Tool Rentals]
     B --> M[Maintenance & Inventory]
     B --> P[Billing & Analytics]
-    A --> O[Prisma ORM]
+    A --> O[PostgreSQL SQL driver]
     S --> O
     J --> O
     M --> O
@@ -118,7 +118,7 @@ flowchart TD
 
 **Security:** Only the backend connects to PostgreSQL. Database passwords and JWT signing secrets must never be exposed via frontend environment variables.
 
-## Proposed Backend REST API
+## Implemented Backend REST API (initial foundation)
 
 | Method | Endpoint | Purpose |
 | --- | --- | --- |
@@ -139,7 +139,7 @@ flowchart TD
 | `POST` | `/api/payments` | Record payment |
 | `GET` | `/api/analytics/overview` | Owner dashboard summary |
 
-These are **proposed routes**, not live services. Validate requests, authorize actions by role, and use transactions/constraints to prevent conflicting assignments.
+The initial routes are implemented in `backend/src/routes.js`; they still need database integration tests. Validate requests, authorize actions by role, and use transactions/constraints to prevent conflicting assignments.
 
 ## Proposed Repository Layouts
 
@@ -177,11 +177,11 @@ agritech-backend/
 └── package.json
 ```
 
-## Local Development (Once Code Is Added)
+## Local Backend Development
 
 1. Install Node.js LTS and Git.
 2. Clone and configure the frontend and backend repositories separately.
-3. Provision PostgreSQL and set up the Prisma schema/migrations in the backend.
+3. Provision PostgreSQL and set up the SQL migrations in the backend.
 4. Add backend environment variables, then start the Express API.
 5. Set the frontend API URL and start Next.js.
 6. Test the booking, scheduling, work-completion, billing and payment flow.
@@ -206,14 +206,14 @@ Keep real `.env` files out of version control. The backend should enforce CORS, 
 ## Development Roadmap
 
 - [ ] Establish frontend and backend repositories
-- [ ] Define PostgreSQL schema and Prisma migrations
-- [ ] Implement authentication and role-based access
-- [ ] Build farmer, field, equipment and operator management
-- [ ] Add booking requests and conflict-free scheduling
-- [ ] Implement job completion, fuel logs and farmer confirmation
-- [ ] Build small-tool rentals, deposits and damage handling
-- [ ] Add maintenance, breakdowns and spare parts
-- [ ] Implement invoices, payments and digital khata
+- [x] Define initial PostgreSQL schema and SQL migrations
+- [x] Implement initial authentication and role-based access
+- [x] Build initial farmer, field, equipment and operator endpoints
+- [x] Add booking requests and database-enforced conflict-free resource reservations
+- [x] Implement job completion, fuel logs and farmer confirmation fields
+- [x] Build initial small-tool rentals, deposits and damage handling
+- [x] Add maintenance, breakdowns and spare parts endpoints
+- [x] Implement initial invoices, payments and outstanding-balance queries
 - [ ] Create analytics dashboard and report exports
 - [ ] Integrate weather and Hindi notifications
 - [ ] Test, deploy and document the live services
