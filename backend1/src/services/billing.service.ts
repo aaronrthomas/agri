@@ -2,7 +2,6 @@ import { query, queryOne, withTransaction } from '../config/db';
 import {
   BillingUnit,
   EquipmentStatus,
-  InvoiceSourceType,
   InvoiceStatus,
   LedgerEntryType,
   NotificationType,

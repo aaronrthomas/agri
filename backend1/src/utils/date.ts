@@ -93,12 +93,6 @@ export function getSeasonFromDate(date: Date): 'KHARIF' | 'RABI' | 'ZAID' {
   return 'ZAID';
 }
 
-export function diffDaysCeil(start: Date, end: Date): number {
-  const ms = end.getTime() - start.getTime();
-  if (ms <= 0) return 0;
-  return Math.ceil(ms / (1000 * 60 * 60 * 24));
-}
-
 export function asyncHandler<T extends (...args: any[]) => Promise<any>>(fn: T) {
   return (req: any, res: any, next: any) => {
     Promise.resolve(fn(req, res, next)).catch(next);

@@ -1,9 +1,10 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { query, queryOne, withTransaction } from '../config/db';
+import { DbClient, query, queryOne, withTransaction } from '../config/db';
 import { authRateLimiter } from '../middleware/rateLimit.middleware';
 import { validate } from '../middleware/validate.middleware';
 import { bookingService } from '../services/booking.service';
+import { convertAreaToAcres } from '../utils/area';
 import { generateDocumentCode } from '../utils/codeGenerator';
 import { asyncHandler } from '../utils/date';
 import { BadRequestError, ConflictError, NotFoundError } from '../utils/errors';
@@ -49,6 +50,38 @@ const createCustomerFieldSchema = z.object({
   cropType: z.nativeEnum(CropType).default(CropType.WHEAT),
   locationNotes: z.string().max(500).optional().nullable(),
 });
+
+interface NewField {
+  farmerId: string;
+  name: string;
+  areaValue: number;
+  areaUnit: AreaUnit;
+  cropType: CropType;
+  locationNotes?: string | null;
+}
+
+async function insertField(client: DbClient, village: any, data: NewField) {
+  const area = convertAreaToAcres(data.areaValue, data.areaUnit, toNum(village.bigha_to_acre_factor, 0.62));
+  const fieldCode = await generateDocumentCode(client, 'FLD');
+  return queryOne<any>(
+    `INSERT INTO fields (field_code, farmer_id, village_id, name, area_acres, original_input_value, original_input_unit, conversion_factor_used, crop_type, location_notes)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+     RETURNING id, field_code AS "fieldCode", name, area_acres AS "areaAcres", crop_type AS "cropType", village_id AS "villageId"`,
+    [
+      fieldCode,
+      data.farmerId,
+      village.id,
+      data.name,
+      area.areaAcres,
+      data.areaValue,
+      data.areaUnit,
+      area.conversionFactorUsed,
+      data.cropType,
+      data.locationNotes ?? null,
+    ],
+    client,
+  );
+}
 
 // Public catalog: services, rates, equipment summary, and villages
 router.get(
@@ -204,27 +237,11 @@ router.post(
 
       let field = null;
       if (data.fieldName && data.areaValue) {
-        const factor = toNum(village.bigha_to_acre_factor, 0.62);
-        const areaAcres =
-          data.areaUnit === AreaUnit.BIGHA ? Math.round(data.areaValue * factor * 10000) / 10000 : data.areaValue;
-        const fieldCode = await generateDocumentCode(client, 'FLD');
-        field = await queryOne<any>(
-          `INSERT INTO fields (field_code, farmer_id, village_id, name, area_acres, original_input_value, original_input_unit, conversion_factor_used, crop_type)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-           RETURNING id, field_code AS "fieldCode", name, area_acres AS "areaAcres", crop_type AS "cropType", village_id AS "villageId"`,
-          [
-            fieldCode,
-            farmer.id,
-            data.villageId,
-            data.fieldName,
-            areaAcres,
-            data.areaValue,
-            data.areaUnit,
-            data.areaUnit === AreaUnit.BIGHA ? factor : null,
-            data.cropType,
-          ],
-          client,
-        );
+        field = await insertField(client, village, {
+          ...data,
+          farmerId: farmer.id,
+          name: data.fieldName,
+        });
       }
 
       return {
@@ -253,31 +270,9 @@ router.post(
     ]);
     if (!village) throw new NotFoundError('Selected village not found');
 
-    const factor = toNum(village.bigha_to_acre_factor, 0.62);
-    const areaAcres =
-      data.areaUnit === AreaUnit.BIGHA ? Math.round(data.areaValue * factor * 10000) / 10000 : data.areaValue;
-
-    const field = await withTransaction(async (client) => {
-      const fieldCode = await generateDocumentCode(client, 'FLD');
-      return queryOne<any>(
-        `INSERT INTO fields (field_code, farmer_id, village_id, name, area_acres, original_input_value, original_input_unit, conversion_factor_used, crop_type, location_notes)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-         RETURNING id, field_code AS "fieldCode", name, area_acres AS "areaAcres", crop_type AS "cropType", village_id AS "villageId"`,
-        [
-          fieldCode,
-          farmer.id,
-          villageId,
-          data.name,
-          areaAcres,
-          data.areaValue,
-          data.areaUnit,
-          data.areaUnit === AreaUnit.BIGHA ? factor : null,
-          data.cropType,
-          data.locationNotes ?? null,
-        ],
-        client,
-      );
-    });
+    const field = await withTransaction((client) =>
+      insertField(client, village, { ...data, farmerId: farmer.id }),
+    );
 
     return sendCreated(res, field, 'Field registered successfully');
   }),

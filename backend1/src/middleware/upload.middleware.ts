@@ -48,7 +48,6 @@ function makeUploader(subdir: string, allowedMime: Set<string>) {
 
 export const uploadJobPhotos = makeUploader('jobs', ALLOWED_IMAGE_MIME);
 export const uploadFuelReceipt = makeUploader('fuel', ALLOWED_DOC_MIME);
-export const uploadMaintenancePhoto = makeUploader('maintenance', ALLOWED_DOC_MIME);
 
 export function toRelativeUploadPath(absPath: string): string {
   return path.relative(process.cwd(), absPath).replace(/\\/g, '/');
