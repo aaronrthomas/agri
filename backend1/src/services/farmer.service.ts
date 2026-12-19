@@ -293,13 +293,12 @@ export const farmerService = {
     const existing = await queryOne<any>('SELECT * FROM farmers WHERE id = $1', [id]);
     if (!existing) throw new NotFoundError('Farmer not found');
 
-    const [fields, bookings, toolRentals, invoices, payments, subsidies] = await Promise.all([
+    const [fields, bookings, toolRentals, invoices, payments] = await Promise.all([
       queryOne<{ c: string }>('SELECT COUNT(*)::text AS c FROM fields WHERE farmer_id = $1', [id]),
       queryOne<{ c: string }>('SELECT COUNT(*)::text AS c FROM bookings WHERE farmer_id = $1', [id]),
       queryOne<{ c: string }>('SELECT COUNT(*)::text AS c FROM tool_rentals WHERE farmer_id = $1', [id]),
       queryOne<{ c: string }>('SELECT COUNT(*)::text AS c FROM invoices WHERE farmer_id = $1', [id]),
       queryOne<{ c: string }>('SELECT COUNT(*)::text AS c FROM payments WHERE farmer_id = $1', [id]),
-      queryOne<{ c: string }>('SELECT COUNT(*)::text AS c FROM subsidy_claims WHERE farmer_id = $1', [id]),
     ]);
 
     const linked: string[] = [];
@@ -308,7 +307,6 @@ export const farmerService = {
     if (Number(toolRentals?.c) > 0) linked.push(`${toolRentals!.c} tool rental(s)`);
     if (Number(invoices?.c) > 0) linked.push(`${invoices!.c} invoice(s)`);
     if (Number(payments?.c) > 0) linked.push(`${payments!.c} payment(s)`);
-    if (Number(subsidies?.c) > 0) linked.push(`${subsidies!.c} subsidy claim(s)`);
 
     if (linked.length > 0) {
       throw new ConflictError(
