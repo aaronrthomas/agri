@@ -426,11 +426,13 @@ export async function apiRequestWithMeta<T>(
     };
     const email = String(body.email ?? '').trim();
     const rawUsername = String(body.username ?? (email.includes('@') ? email.split('@')[0] : email)).trim();
+    const providedMobile = String(body.mobileNumber ?? '').replace(/\D/g, '');
+    const fallbackMobile = `9${String(Date.now()).slice(-9)}`;
     const payload = {
       fullName: String(body.fullName ?? body.name ?? '').trim(),
       username: rawUsername.replace(/[^a-zA-Z0-9_.-]/g, '_'),
       email: email.includes('@') ? email : null,
-      mobileNumber: String(body.mobileNumber ?? '9000000000').trim(),
+      mobileNumber: providedMobile.length >= 10 ? providedMobile.slice(-10) : fallbackMobile,
       password: String(body.password ?? ''),
       role: roleMap[String(body.role ?? 'staff').toLowerCase()] || String(body.role ?? 'ACCOUNTANT').toUpperCase(),
       language: 'HI',
