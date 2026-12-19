@@ -1,189 +1,11 @@
 {
-  "exportedAt": "2026-12-19T11:40:40.859Z",
+  "exportedAt": "2026-12-19T11:55:39.786Z",
   "source": "neon-postgres-production",
   "tableCount": 36,
   "tables": {
     "audit_logs": {
-      "rowCount": 12,
-      "rows": [
-        {
-          "id": "3637436f-6120-49b3-ad7f-a3a1ea356d73",
-          "user_id": "59bbe874-c1d7-478a-8a5b-956deae52c75",
-          "action": "LOGIN",
-          "entity_type": "USER",
-          "entity_id": "59bbe874-c1d7-478a-8a5b-956deae52c75",
-          "old_values": null,
-          "new_values": null,
-          "ip_address": "127.0.0.1",
-          "user_agent": "Mozilla/5.0 (Windows NT; Windows NT 10.0; en-IN) WindowsPowerShell/5.1.26100.10248",
-          "reason": null,
-          "created_at": "2026-12-19T04:11:26.296Z"
-        },
-        {
-          "id": "69b740aa-8169-4d59-b331-4cbebde3da64",
-          "user_id": "59bbe874-c1d7-478a-8a5b-956deae52c75",
-          "action": "LOGIN",
-          "entity_type": "USER",
-          "entity_id": "59bbe874-c1d7-478a-8a5b-956deae52c75",
-          "old_values": null,
-          "new_values": null,
-          "ip_address": "127.0.0.1",
-          "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36",
-          "reason": null,
-          "created_at": "2026-12-19T04:12:47.616Z"
-        },
-        {
-          "id": "3abbc576-dd1f-4cc1-a853-78469cf1e369",
-          "user_id": "59bbe874-c1d7-478a-8a5b-956deae52c75",
-          "action": "LOGIN",
-          "entity_type": "USER",
-          "entity_id": "59bbe874-c1d7-478a-8a5b-956deae52c75",
-          "old_values": null,
-          "new_values": null,
-          "ip_address": "127.0.0.1",
-          "user_agent": "Mozilla/5.0 (Windows NT; Windows NT 10.0; en-IN) WindowsPowerShell/5.1.26100.10248",
-          "reason": null,
-          "created_at": "2026-12-19T04:16:14.422Z"
-        },
-        {
-          "id": "96889ea6-ddc1-4175-a1c8-c5666988d3ff",
-          "user_id": "59bbe874-c1d7-478a-8a5b-956deae52c75",
-          "action": "LOGIN",
-          "entity_type": "USER",
-          "entity_id": "59bbe874-c1d7-478a-8a5b-956deae52c75",
-          "old_values": null,
-          "new_values": null,
-          "ip_address": "127.0.0.1",
-          "user_agent": "Mozilla/5.0 (Windows NT; Windows NT 10.0; en-IN) WindowsPowerShell/5.1.26100.10248",
-          "reason": null,
-          "created_at": "2026-12-19T04:17:30.024Z"
-        },
-        {
-          "id": "af64a1b3-bf9f-4a52-8cc2-86c4fffc471f",
-          "user_id": "59bbe874-c1d7-478a-8a5b-956deae52c75",
-          "action": "CREATE_FARMER",
-          "entity_type": "FARMER",
-          "entity_id": "b979e3b6-587c-4221-9446-44bc7f69a525",
-          "old_values": null,
-          "new_values": {
-            "fullName": "UI Test Farmer",
-            "farmerCode": "FRM-2026-0003"
-          },
-          "ip_address": null,
-          "user_agent": null,
-          "reason": null,
-          "created_at": "2026-12-19T04:17:34.463Z"
-        },
-        {
-          "id": "87e329f6-9482-4dac-bc45-68a8b9b318ff",
-          "user_id": "59bbe874-c1d7-478a-8a5b-956deae52c75",
-          "action": "LOGIN",
-          "entity_type": "USER",
-          "entity_id": "59bbe874-c1d7-478a-8a5b-956deae52c75",
-          "old_values": null,
-          "new_values": null,
-          "ip_address": "127.0.0.1",
-          "user_agent": "Mozilla/5.0 (Windows NT; Windows NT 10.0; en-IN) WindowsPowerShell/5.1.26100.10248",
-          "reason": null,
-          "created_at": "2026-12-19T04:37:28.035Z"
-        },
-        {
-          "id": "35c3ab1e-10c9-42c9-9e9c-ddfe99a35262",
-          "user_id": "59bbe874-c1d7-478a-8a5b-956deae52c75",
-          "action": "LOGIN",
-          "entity_type": "USER",
-          "entity_id": "59bbe874-c1d7-478a-8a5b-956deae52c75",
-          "old_values": null,
-          "new_values": null,
-          "ip_address": "127.0.0.1",
-          "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36",
-          "reason": null,
-          "created_at": "2026-12-19T05:37:42.840Z"
-        },
-        {
-          "id": "96873b3a-4784-4457-99ca-72d4f3655871",
-          "user_id": "59bbe874-c1d7-478a-8a5b-956deae52c75",
-          "action": "LOGIN",
-          "entity_type": "USER",
-          "entity_id": "59bbe874-c1d7-478a-8a5b-956deae52c75",
-          "old_values": null,
-          "new_values": null,
-          "ip_address": "127.0.0.1",
-          "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
-          "reason": null,
-          "created_at": "2026-12-19T05:39:33.503Z"
-        },
-        {
-          "id": "fe06ab58-05ec-4c72-b0ae-0644200efdd3",
-          "user_id": "59bbe874-c1d7-478a-8a5b-956deae52c75",
-          "action": "LOGIN",
-          "entity_type": "USER",
-          "entity_id": "59bbe874-c1d7-478a-8a5b-956deae52c75",
-          "old_values": null,
-          "new_values": null,
-          "ip_address": "127.0.0.1",
-          "user_agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Safari/605.1.15",
-          "reason": null,
-          "created_at": "2026-12-19T05:39:46.417Z"
-        },
-        {
-          "id": "acb8a6d2-525e-4670-8b98-6b3d72a6f13f",
-          "user_id": "59bbe874-c1d7-478a-8a5b-956deae52c75",
-          "action": "UPDATE_USER",
-          "entity_type": "USER",
-          "entity_id": "d52ee6ee-d35a-4235-91eb-6d6f27a220ed",
-          "old_values": {
-            "role": "MANAGER",
-            "isActive": true
-          },
-          "new_values": {
-            "role": "MANAGER",
-            "isActive": false
-          },
-          "ip_address": null,
-          "user_agent": null,
-          "reason": null,
-          "created_at": "2026-12-19T05:44:03.888Z"
-        },
-        {
-          "id": "be800981-7f6e-4a5f-8cd7-376c8dd9bfeb",
-          "user_id": "59bbe874-c1d7-478a-8a5b-956deae52c75",
-          "action": "UPDATE_USER",
-          "entity_type": "USER",
-          "entity_id": "042ab33b-22de-4a33-8243-aeca610a9d14",
-          "old_values": {
-            "role": "OPERATOR",
-            "isActive": true
-          },
-          "new_values": {
-            "role": "OPERATOR",
-            "isActive": false
-          },
-          "ip_address": null,
-          "user_agent": null,
-          "reason": null,
-          "created_at": "2026-12-19T05:44:07.383Z"
-        },
-        {
-          "id": "e22b40a4-d764-4b28-8214-84aecc10dd25",
-          "user_id": "59bbe874-c1d7-478a-8a5b-956deae52c75",
-          "action": "UPDATE_USER",
-          "entity_type": "USER",
-          "entity_id": "ba7ab4d8-a184-44f8-8e8a-10b81348e898",
-          "old_values": {
-            "role": "ACCOUNTANT",
-            "isActive": true
-          },
-          "new_values": {
-            "role": "ACCOUNTANT",
-            "isActive": false
-          },
-          "ip_address": null,
-          "user_agent": null,
-          "reason": null,
-          "created_at": "2026-12-19T05:44:18.990Z"
-        }
-      ]
+      "rowCount": 0,
+      "rows": []
     },
     "booking_allocations": {
       "rowCount": 0,
@@ -194,21 +16,8 @@
       "rows": []
     },
     "document_sequences": {
-      "rowCount": 2,
-      "rows": [
-        {
-          "prefix": "FLD",
-          "year": 2026,
-          "last_value": 2,
-          "updated_at": "2026-12-19T04:17:03.190Z"
-        },
-        {
-          "prefix": "FRM",
-          "year": 2026,
-          "last_value": 3,
-          "updated_at": "2026-12-19T04:17:33.369Z"
-        }
-      ]
+      "rowCount": 0,
+      "rows": []
     },
     "equipment": {
       "rowCount": 30,
@@ -1115,96 +924,12 @@
       "rows": []
     },
     "farmers": {
-      "rowCount": 3,
-      "rows": [
-        {
-          "id": "453daa12-4097-4a22-89fa-79a40f7ac153",
-          "farmer_code": "FRM-2026-0001",
-          "full_name": "Ramlal Patel",
-          "mobile_number": "9826111001",
-          "village_id": "2dbd3379-b921-4b4d-a5e9-76fb92023898",
-          "address": "Near Hanuman Mandir, Sehore Kalan",
-          "farmer_group_id": "aeea4d31-949d-410d-bc3d-06490a8dbedc",
-          "preferred_language": "HI",
-          "registration_date": "2026-12-19T04:09:52.637Z",
-          "status": "ACTIVE",
-          "outstanding_balance": "0.00",
-          "notes": null,
-          "created_at": "2026-12-19T04:09:52.637Z",
-          "updated_at": "2026-12-19T04:09:52.637Z"
-        },
-        {
-          "id": "8d6f0a67-2f97-42d7-9ce0-95ebdc8a64f8",
-          "farmer_code": "FRM-2026-0002",
-          "full_name": "Vikram Singh Chouhan",
-          "mobile_number": "9826111002",
-          "village_id": "27b4bfc9-41e8-4753-a898-782745398307",
-          "address": "Ward 4, Ichhawar",
-          "farmer_group_id": null,
-          "preferred_language": "HI",
-          "registration_date": "2026-12-19T04:09:52.637Z",
-          "status": "ACTIVE",
-          "outstanding_balance": "0.00",
-          "notes": null,
-          "created_at": "2026-12-19T04:09:52.637Z",
-          "updated_at": "2026-12-19T04:09:52.637Z"
-        },
-        {
-          "id": "b979e3b6-587c-4221-9446-44bc7f69a525",
-          "farmer_code": "FRM-2026-0003",
-          "full_name": "UI Test Farmer",
-          "mobile_number": "1003548345",
-          "village_id": "166f9f45-6537-4853-babb-dd3019287422",
-          "address": null,
-          "farmer_group_id": null,
-          "preferred_language": "HI",
-          "registration_date": "2026-12-19T04:17:33.369Z",
-          "status": "ACTIVE",
-          "outstanding_balance": "0.00",
-          "notes": "End-to-end persistence test",
-          "created_at": "2026-12-19T04:17:33.369Z",
-          "updated_at": "2026-12-19T04:17:33.369Z"
-        }
-      ]
+      "rowCount": 0,
+      "rows": []
     },
     "fields": {
-      "rowCount": 2,
-      "rows": [
-        {
-          "id": "6e8eb2ca-5bdd-409d-a09d-243c8d41efe0",
-          "field_code": "FLD-2026-0001",
-          "farmer_id": "453daa12-4097-4a22-89fa-79a40f7ac153",
-          "village_id": "2dbd3379-b921-4b4d-a5e9-76fb92023898",
-          "name": "Nadi Wala Khet",
-          "area_acres": "4.0000",
-          "original_input_value": "10.0000",
-          "original_input_unit": "BIGHA",
-          "conversion_factor_used": "0.40000",
-          "crop_type": "SOYBEAN",
-          "location_notes": null,
-          "latitude": null,
-          "longitude": null,
-          "created_at": "2026-12-19T04:09:52.637Z",
-          "updated_at": "2026-12-19T04:09:52.637Z"
-        },
-        {
-          "id": "ff1d4a6b-bcf4-451c-84f5-d818699c15d3",
-          "field_code": "FLD-2026-0002",
-          "farmer_id": "8d6f0a67-2f97-42d7-9ce0-95ebdc8a64f8",
-          "village_id": "27b4bfc9-41e8-4753-a898-782745398307",
-          "name": "Road Side Plot",
-          "area_acres": "5.0000",
-          "original_input_value": "8.0000",
-          "original_input_unit": "BIGHA",
-          "conversion_factor_used": "0.62500",
-          "crop_type": "WHEAT",
-          "location_notes": null,
-          "latitude": null,
-          "longitude": null,
-          "created_at": "2026-12-19T04:09:52.637Z",
-          "updated_at": "2026-12-19T04:09:52.637Z"
-        }
-      ]
+      "rowCount": 0,
+      "rows": []
     },
     "fuel_records": {
       "rowCount": 0,
@@ -1247,85 +972,8 @@
       "rows": []
     },
     "operators": {
-      "rowCount": 4,
-      "rows": [
-        {
-          "id": "011a341e-6f84-4a48-9fd9-0a17c55648de",
-          "operator_code": "OP-001",
-          "user_id": "042ab33b-22de-4a33-8243-aeca610a9d14",
-          "full_name": "Ramesh Yadav",
-          "mobile_number": "9800000003",
-          "address": null,
-          "license_number": "MP37-2021-00981",
-          "employment_status": "ACTIVE",
-          "wage_type": "HOURLY",
-          "base_salary": "0.00",
-          "hourly_wage": "120.00",
-          "daily_wage": "0.00",
-          "default_equipment_id": "d4a2aaa9-c776-4c17-a8dc-03fa77cd18a2",
-          "is_available": true,
-          "joining_date": "2026-12-19T04:09:52.637Z",
-          "created_at": "2026-12-19T04:09:52.637Z",
-          "updated_at": "2026-12-19T04:09:52.637Z"
-        },
-        {
-          "id": "10a7bd24-cbaa-4b35-9ab7-554525ea2753",
-          "operator_code": "OP-002",
-          "user_id": null,
-          "full_name": "Mahesh Patidar",
-          "mobile_number": "9800000011",
-          "address": null,
-          "license_number": "MP37-2020-00412",
-          "employment_status": "ACTIVE",
-          "wage_type": "MONTHLY_SALARY",
-          "base_salary": "18000.00",
-          "hourly_wage": "0.00",
-          "daily_wage": "0.00",
-          "default_equipment_id": "56797768-c8e9-41b4-ac5a-0f995938b6ac",
-          "is_available": true,
-          "joining_date": "2026-12-19T04:09:52.637Z",
-          "created_at": "2026-12-19T04:09:52.637Z",
-          "updated_at": "2026-12-19T04:09:52.637Z"
-        },
-        {
-          "id": "33946886-3683-49d8-88bd-e153f8feb48f",
-          "operator_code": "OP-003",
-          "user_id": null,
-          "full_name": "Dinesh Rajput",
-          "mobile_number": "9800000012",
-          "address": null,
-          "license_number": "MP37-2022-00775",
-          "employment_status": "ACTIVE",
-          "wage_type": "DAILY",
-          "base_salary": "0.00",
-          "hourly_wage": "0.00",
-          "daily_wage": "650.00",
-          "default_equipment_id": "5be02ae3-bc9b-4977-8eed-79cf5ead57b9",
-          "is_available": true,
-          "joining_date": "2026-12-19T04:09:52.637Z",
-          "created_at": "2026-12-19T04:09:52.637Z",
-          "updated_at": "2026-12-19T04:09:52.637Z"
-        },
-        {
-          "id": "2fa683b5-15f4-4bc2-8b78-0066c55ac90d",
-          "operator_code": "OP-004",
-          "user_id": null,
-          "full_name": "Govind Meena",
-          "mobile_number": "9800000013",
-          "address": null,
-          "license_number": "MP37-2019-00154",
-          "employment_status": "ACTIVE",
-          "wage_type": "HOURLY",
-          "base_salary": "0.00",
-          "hourly_wage": "150.00",
-          "daily_wage": "0.00",
-          "default_equipment_id": "d366f503-bb31-4dd1-bbde-6a912cbb9d43",
-          "is_available": true,
-          "joining_date": "2026-12-19T04:09:52.637Z",
-          "created_at": "2026-12-19T04:09:52.637Z",
-          "updated_at": "2026-12-19T04:09:52.637Z"
-        }
-      ]
+      "rowCount": 0,
+      "rows": []
     },
     "payments": {
       "rowCount": 0,
@@ -1547,8 +1195,16 @@
       ]
     },
     "revoked_tokens": {
-      "rowCount": 0,
-      "rows": []
+      "rowCount": 1,
+      "rows": [
+        {
+          "id": "69c7b9f3-0869-4116-b115-b561f84e5337",
+          "jti": "a812ed90-ed9a-4d34-bd58-04bfd7db52e9",
+          "user_id": "59bbe874-c1d7-478a-8a5b-956deae52c75",
+          "expires_at": "2026-12-19T13:39:33.000Z",
+          "revoked_at": "2026-12-19T06:13:53.824Z"
+        }
+      ]
     },
     "roles": {
       "rowCount": 4,
@@ -1712,29 +1368,8 @@
       ]
     },
     "subsidy_claims": {
-      "rowCount": 1,
-      "rows": [
-        {
-          "id": "17d2292f-814c-4163-8c91-4c1456badd90",
-          "claim_code": "SUB-2026-0001",
-          "equipment_id": "d366f503-bb31-4dd1-bbde-6a912cbb9d43",
-          "scheme_name": "SMAM Custom Hiring Center Subsidy (40%)",
-          "eligibility_basis": "Registered rural agri-service provider eligible for 40% capital subsidy on new multi-crop combine harvester",
-          "purchase_cost": "2500000.00",
-          "subsidy_percent": "40.00",
-          "claim_amount": "1000000.00",
-          "amount_received": "400000.00",
-          "pending_amount": "600000.00",
-          "application_ref": "MP-AGRI-CHC-2026-8812",
-          "application_date": "2026-05-09T18:30:00.000Z",
-          "approval_date": null,
-          "status": "PARTIALLY_RECEIVED",
-          "remarks": "First installment received; balance pending physical verification",
-          "created_by_id": "59bbe874-c1d7-478a-8a5b-956deae52c75",
-          "created_at": "2026-12-19T04:09:52.637Z",
-          "updated_at": "2026-12-19T04:09:52.637Z"
-        }
-      ]
+      "rowCount": 0,
+      "rows": []
     },
     "system_settings": {
       "rowCount": 15,
@@ -1896,22 +1531,8 @@
       "rows": []
     },
     "users": {
-      "rowCount": 4,
+      "rowCount": 5,
       "rows": [
-        {
-          "id": "59bbe874-c1d7-478a-8a5b-956deae52c75",
-          "role_id": "2075592e-6c7c-44a7-8c8c-17c9fbb6da29",
-          "full_name": "Rajesh Sharma (Owner)",
-          "username": "admin",
-          "email": "admin@agrirental.local",
-          "mobile_number": "9800000001",
-          "password_hash": "$2a$12$4bx9nSZGTYeeVqHqWR1SyO6QRPEtfE86DK9w5uPS71aBVgqrWpvPK",
-          "language": "EN",
-          "is_active": true,
-          "last_login_at": "2026-12-19T05:39:46.359Z",
-          "created_at": "2026-12-19T04:09:52.637Z",
-          "updated_at": "2026-12-19T05:39:46.359Z"
-        },
         {
           "id": "d52ee6ee-d35a-4235-91eb-6d6f27a220ed",
           "role_id": "34e5ab50-587e-49ad-9554-c931cf65bc00",
@@ -1953,6 +1574,34 @@
           "last_login_at": null,
           "created_at": "2026-12-19T04:09:52.637Z",
           "updated_at": "2026-12-19T05:44:18.937Z"
+        },
+        {
+          "id": "59bbe874-c1d7-478a-8a5b-956deae52c75",
+          "role_id": "2075592e-6c7c-44a7-8c8c-17c9fbb6da29",
+          "full_name": "Rajesh Sharma (Owner)",
+          "username": "admin",
+          "email": "admin@agrirental.local",
+          "mobile_number": "9800000001",
+          "password_hash": "$2a$12$4bx9nSZGTYeeVqHqWR1SyO6QRPEtfE86DK9w5uPS71aBVgqrWpvPK",
+          "language": "EN",
+          "is_active": true,
+          "last_login_at": "2026-12-19T06:14:09.047Z",
+          "created_at": "2026-12-19T04:09:52.637Z",
+          "updated_at": "2026-12-19T06:14:09.047Z"
+        },
+        {
+          "id": "ade51e80-4916-4c7c-86af-e616e52d5283",
+          "role_id": "2075592e-6c7c-44a7-8c8c-17c9fbb6da29",
+          "full_name": "Aaron",
+          "username": "aaronrthomas88",
+          "email": "aaronrthomas88@gmail.com",
+          "mobile_number": "9000000000",
+          "password_hash": "$2a$12$qr0zLi2wlZhtxok/lAdA/eKmlP2CQvKMtb7jQyKrkWdMLTNf13jJS",
+          "language": "HI",
+          "is_active": true,
+          "last_login_at": null,
+          "created_at": "2026-12-19T06:15:53.233Z",
+          "updated_at": "2026-12-19T06:15:53.233Z"
         }
       ]
     },
