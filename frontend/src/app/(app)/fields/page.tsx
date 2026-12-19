@@ -104,7 +104,7 @@ export default function FieldsPage() {
         await apiRequest('/api/fields', {
           method: 'POST',
           body: {
-            farmer_id: Number(form.farmer_id),
+            farmer_id: form.farmer_id,
             name: form.name.trim() || null,
             village: form.village.trim(),
             crop: form.crop.trim() || null,

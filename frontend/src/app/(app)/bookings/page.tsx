@@ -192,10 +192,10 @@ export default function BookingsPage() {
       await apiRequest('/api/bookings', {
         method: 'POST',
         body: {
-          farmer_id: Number(form.farmer_id),
-          field_id: form.field_id ? Number(form.field_id) : null,
-          equipment_id: Number(form.equipment_id),
-          operator_id: form.operator_id ? Number(form.operator_id) : null,
+          farmer_id: String(form.farmer_id),
+          field_id: form.field_id ? String(form.field_id) : null,
+          equipment_id: String(form.equipment_id),
+          operator_id: form.operator_id ? String(form.operator_id) : null,
           start_at: localInputToISO(form.start_at),
           end_at: localInputToISO(form.end_at),
           group_name: form.group_name.trim() || null,
@@ -221,7 +221,7 @@ export default function BookingsPage() {
         method: 'PATCH',
         body: {
           status: 'confirmed',
-          operator_id: confirmOperatorId ? Number(confirmOperatorId) : null,
+          operator_id: confirmOperatorId ? String(confirmOperatorId) : null,
         },
       });
       toast.success('Booking confirmed and agreed rate locked!');
@@ -279,8 +279,8 @@ export default function BookingsPage() {
         body: {
           start_at: localInputToISO(reschedForm.start_at),
           end_at: localInputToISO(reschedForm.end_at),
-          equipment_id: Number(reschedForm.equipment_id),
-          operator_id: reschedForm.operator_id ? Number(reschedForm.operator_id) : null,
+          equipment_id: String(reschedForm.equipment_id),
+          operator_id: reschedForm.operator_id ? String(reschedForm.operator_id) : null,
         },
       });
       toast.success('Booking rescheduled; agreed rate preserved!');

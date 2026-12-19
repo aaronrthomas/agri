@@ -117,8 +117,8 @@ export default function ToolsPage() {
       await apiRequest('/api/tools/checkout', {
         method: 'POST',
         body: {
-          tool_id: Number(checkoutTool.id),
-          farmer_id: Number(checkoutForm.farmer_id),
+          tool_id: String(checkoutTool.id),
+          farmer_id: String(checkoutForm.farmer_id),
           due_at: localInputToISO(checkoutForm.due_at),
           deposit_paise: rupeesToPaise(checkoutForm.deposit_rupees || 0),
           condition_out: checkoutForm.condition_out.trim() || null,

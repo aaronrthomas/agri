@@ -375,11 +375,19 @@ async function rawFetch<T>(path: string, opts: RequestOptions = {}): Promise<Bac
         window.dispatchEvent(new Event('agritech:unauthorized'));
       }
     }
-    throw new ApiError(
-      res.status,
-      json?.message || json?.error || `Request failed (${res.status})`,
-      json?.errors
-    );
+    let errMsg = json?.message || json?.error || `Request failed (${res.status})`;
+    const fieldErrs =
+      (json?.errors as { fieldErrors?: Record<string, string[]> } | undefined)?.fieldErrors ??
+      (json as { details?: { fieldErrors?: Record<string, string[]> } } | null)?.details?.fieldErrors;
+    if (fieldErrs && typeof fieldErrs === 'object') {
+      const parts = Object.entries(fieldErrs)
+        .filter(([, msgs]) => Array.isArray(msgs) && msgs.length > 0)
+        .map(([field, msgs]) => `${field}: ${msgs[0]}`);
+      if (parts.length > 0) {
+        errMsg = `${errMsg} — ${parts.join(', ')}`;
+      }
+    }
+    throw new ApiError(res.status, errMsg, json?.errors);
   }
 
   return json || {};
@@ -495,6 +503,76 @@ export async function apiRequestWithMeta<T>(
     return { data: mapUser(env.data || {}) as T, totalCount: null };
   }
 
+  // Helper: resolve village name -> villageId (or create if missing)
+  const resolveVillageId = async (villageNameRaw?: unknown, districtRaw?: unknown): Promise<string | undefined> => {
+    const vEnv = await rawFetch<Array<{ id: string; name: string }>>('/api/farmers/villages');
+    const villages = Array.isArray(vEnv.data) ? vEnv.data : [];
+    const villageName = typeof villageNameRaw === 'string' ? villageNameRaw.trim() : '';
+    if (!villageName) {
+      return villages[0]?.id;
+    }
+    const existing = villages.find((v) => v.name.toLowerCase() === villageName.toLowerCase());
+    if (existing) return existing.id;
+    const rawDistrict = typeof districtRaw === 'string' ? districtRaw.trim() : '';
+    const district = rawDistrict.length >= 2 ? rawDistrict : 'Indore';
+    const created = await rawFetch<{ id: string }>('/api/farmers/villages', {
+      method: 'POST',
+      body: {
+        name: villageName.length >= 2 ? villageName : `${villageName} Village`,
+        district,
+        state: 'Madhya Pradesh',
+        bighaToAcreFactor: 0.62,
+        defaultTravelMins: 20,
+      },
+    });
+    return created.data?.id;
+  };
+
+  // Helper: resolve equipment category name -> categoryId
+  const resolveCategoryId = async (categoryNameRaw?: unknown, smallToolOnly = false): Promise<string | undefined> => {
+    const cEnv = await rawFetch<Array<{ id: string; name: string; code?: string; isSmallTool?: boolean; is_small_tool?: boolean }>>(
+      '/api/equipment/categories',
+    );
+    const categories = Array.isArray(cEnv.data) ? cEnv.data : [];
+    if (smallToolOnly) {
+      const toolCat = categories.find((c) => Boolean(c.isSmallTool ?? c.is_small_tool));
+      if (toolCat) return toolCat.id;
+    }
+    const catName = typeof categoryNameRaw === 'string' ? categoryNameRaw.trim().toLowerCase() : '';
+    if (catName) {
+      const match = categories.find(
+        (c) =>
+          c.name.toLowerCase() === catName ||
+          (c.code && c.code.toLowerCase() === catName) ||
+          c.name.toLowerCase().includes(catName),
+      );
+      if (match) return match.id;
+    }
+    return categories[0]?.id;
+  };
+
+  const normalizeCropType = (raw?: unknown): 'SOYBEAN' | 'WHEAT' | 'OTHERS' => {
+    const s = String(raw ?? '').trim().toUpperCase();
+    if (s.includes('SOY')) return 'SOYBEAN';
+    if (s.includes('WHEAT')) return 'WHEAT';
+    return 'OTHERS';
+  };
+
+  const normalizeEquipmentStatus = (raw?: unknown): string => {
+    const s = String(raw ?? '').trim().toUpperCase();
+    if (s === 'MAINTENANCE' || s === 'UNDER_MAINTENANCE') return 'UNDER_MAINTENANCE';
+    if (s === 'RETIRED' || s === 'OUT_OF_SERVICE') return 'OUT_OF_SERVICE';
+    if (s === 'RENTED' || s === 'IN_USE') return 'IN_USE';
+    if (s === 'RESERVED') return 'RESERVED';
+    return 'AVAILABLE';
+  };
+
+  const cleanMobile = (raw: unknown): string => {
+    const digits = String(raw ?? '').replace(/\D/g, '');
+    if (digits.length > 10 && digits.startsWith('91')) return digits.slice(-10);
+    return digits.slice(0, 15) || String(raw ?? '').trim();
+  };
+
   // Create or update farmer (map { name, phone, village, district, notes } -> backend1 schema + resolve villageId)
   if ((pathname === '/api/farmers' && method === 'POST') || (/^\/api\/farmers\/[^/]+$/.test(pathname) && method === 'PATCH')) {
     const body = (opts.body || {}) as Row;
@@ -503,38 +581,159 @@ export async function apiRequestWithMeta<T>(
       payload.fullName = String(body.fullName ?? body.name ?? '').trim();
     }
     if (body.phone !== undefined || body.mobileNumber !== undefined) {
-      payload.mobileNumber = String(body.mobileNumber ?? body.phone ?? '').trim();
+      payload.mobileNumber = cleanMobile(body.mobileNumber ?? body.phone);
     }
     if (body.notes !== undefined) {
       payload.notes = body.notes ? String(body.notes).trim() : null;
     }
     if (body.villageId) {
       payload.villageId = String(body.villageId);
-    } else if (typeof body.village === 'string' && body.village.trim()) {
-      const villageName = body.village.trim();
-      const district = String(body.district ?? 'Indore').trim() || 'Indore';
-      const vEnv = await rawFetch<Array<{ id: string; name: string }>>('/api/farmers/villages');
-      const existing = (Array.isArray(vEnv.data) ? vEnv.data : []).find(
-        (v) => v.name.toLowerCase() === villageName.toLowerCase(),
-      );
-      if (existing) {
-        payload.villageId = existing.id;
-      } else {
-        const created = await rawFetch<{ id: string }>('/api/farmers/villages', {
-          method: 'POST',
-          body: {
-            name: villageName,
-            district,
-            state: 'Madhya Pradesh',
-            bighaToAcreFactor: 0.62,
-            defaultTravelMins: 20,
-          },
-        });
-        payload.villageId = created.data!.id;
-      }
+    } else if (typeof body.village === 'string' || method === 'POST') {
+      const resolvedVillageId = await resolveVillageId(body.village, body.district);
+      if (resolvedVillageId) payload.villageId = resolvedVillageId;
     }
     const env = await rawFetch<Row>(pathname, { method, body: payload });
     return { data: mapFarmer(env.data || {}) as T, totalCount: null };
+  }
+
+  // Create or update field
+  if ((pathname === '/api/fields' && method === 'POST') || (/^\/api\/fields\/[^/]+$/.test(pathname) && method === 'PATCH')) {
+    const body = (opts.body || {}) as Row;
+    const payload: Row = {};
+    if (method === 'POST' && (body.farmerId || body.farmer_id)) {
+      payload.farmerId = String(body.farmerId ?? body.farmer_id);
+    }
+    if (body.name !== undefined && body.name !== null && String(body.name).trim()) {
+      payload.name = String(body.name).trim();
+    } else if (method === 'POST') {
+      payload.name = 'Main Field';
+    }
+    if (body.areaValue !== undefined || body.area_acres !== undefined) {
+      payload.areaValue = Number(body.areaValue ?? body.area_acres);
+      payload.areaUnit = String(body.areaUnit ?? 'ACRE').toUpperCase();
+    }
+    if (body.cropType !== undefined || body.crop !== undefined) {
+      payload.cropType = normalizeCropType(body.cropType ?? body.crop);
+    }
+    if (body.villageId) {
+      payload.villageId = String(body.villageId);
+    } else if (typeof body.village === 'string' || method === 'POST') {
+      const resolvedVillageId = await resolveVillageId(body.village, body.district);
+      if (resolvedVillageId) payload.villageId = resolvedVillageId;
+    }
+    const env = await rawFetch<Row>(pathname, { method, body: payload });
+    return { data: mapField(env.data || {}) as T, totalCount: null };
+  }
+
+  // Create or update equipment
+  if ((pathname === '/api/equipment' && method === 'POST') || (/^\/api\/equipment\/[^/]+$/.test(pathname) && method === 'PATCH')) {
+    const body = (opts.body || {}) as Row;
+    const payload: Row = {};
+    if (body.name !== undefined) payload.name = String(body.name).trim();
+    if (body.categoryId) {
+      payload.categoryId = String(body.categoryId);
+    } else if (typeof body.category === 'string' || method === 'POST') {
+      const resolvedCategoryId = await resolveCategoryId(body.category, false);
+      if (resolvedCategoryId) payload.categoryId = resolvedCategoryId;
+    }
+    if (body.registrationNumber !== undefined || body.registration_number !== undefined) {
+      const v = body.registrationNumber ?? body.registration_number;
+      payload.registrationNumber = v ? String(v).trim() : null;
+    }
+    if (body.hourMeterReading !== undefined || body.engine_hours !== undefined) {
+      payload.hourMeterReading = Number(body.hourMeterReading ?? body.engine_hours ?? 0);
+    }
+    if (body.nextServiceDueHours !== undefined || body.service_due_hours !== undefined) {
+      const v = body.nextServiceDueHours ?? body.service_due_hours;
+      payload.nextServiceDueHours = v !== null && v !== '' ? Number(v) : null;
+    }
+    if (body.status !== undefined) {
+      payload.status = normalizeEquipmentStatus(body.status);
+    }
+    const env = await rawFetch<Row>(pathname, { method, body: payload });
+    return { data: mapEquipment(env.data || {}) as T, totalCount: null };
+  }
+
+  // Create or update operator
+  if ((pathname === '/api/operators' && method === 'POST') || (/^\/api\/operators\/[^/]+$/.test(pathname) && method === 'PATCH')) {
+    const body = (opts.body || {}) as Row;
+    const payload: Row = {};
+    if (body.fullName !== undefined || body.name !== undefined) {
+      payload.fullName = String(body.fullName ?? body.name ?? '').trim();
+    }
+    if (body.mobileNumber !== undefined || body.phone !== undefined) {
+      payload.mobileNumber = cleanMobile(body.mobileNumber ?? body.phone);
+    }
+    if (body.active !== undefined || body.isAvailable !== undefined) {
+      const active = Boolean(body.isAvailable ?? body.active);
+      payload.isAvailable = active;
+      payload.employmentStatus = active ? 'ACTIVE' : 'INACTIVE';
+    }
+    const env = await rawFetch<Row>(pathname, { method, body: payload });
+    return { data: mapOperator(env.data || {}) as T, totalCount: null };
+  }
+
+  // Create or update small tool (backed by equipment in small-tool category)
+  if ((pathname === '/api/tools' && method === 'POST') || (/^\/api\/tools\/[^/]+$/.test(pathname) && method === 'PATCH')) {
+    const body = (opts.body || {}) as Row;
+    const isCreate = pathname === '/api/tools' && method === 'POST';
+    const targetPath = isCreate ? '/api/equipment' : `/api/equipment/${pathname.split('/').pop()}`;
+    const payload: Row = {};
+    if (body.name !== undefined) payload.name = String(body.name).trim();
+    if (body.description !== undefined) payload.notes = body.description ? String(body.description).trim() : null;
+    if (isCreate) {
+      const resolvedCategoryId = await resolveCategoryId(undefined, true);
+      if (resolvedCategoryId) payload.categoryId = resolvedCategoryId;
+    }
+    const env = await rawFetch<Row>(targetPath, { method, body: payload });
+    return { data: env.data as T, totalCount: null };
+  }
+
+  // Small tool checkout
+  if (pathname === '/api/tools/checkout' && method === 'POST') {
+    const body = (opts.body || {}) as Row;
+    const payload: Row = {
+      equipmentId: String(body.equipmentId ?? body.tool_id ?? ''),
+      farmerId: String(body.farmerId ?? body.farmer_id ?? ''),
+      expectedReturnDate: String(body.expectedReturnDate ?? body.due_at ?? ''),
+      depositAmountOverride:
+        body.depositAmountOverride !== undefined
+          ? Number(body.depositAmountOverride)
+          : body.deposit_paise !== undefined
+            ? Number(body.deposit_paise) / 100
+            : undefined,
+      checkoutRemarks: body.checkoutRemarks ?? body.condition_out ?? null,
+    };
+    const env = await rawFetch<Row>('/api/tool-rentals/checkout', { method: 'POST', body: payload });
+    return { data: env.data as T, totalCount: null };
+  }
+
+  // Create payment (supports both backend1 camelCase and legacy snake_case payloads)
+  if (pathname === '/api/payments' && method === 'POST') {
+    const body = (opts.body || {}) as Row;
+    const rawMethod = String(body.paymentMethod ?? body.method ?? 'UPI').trim().toUpperCase();
+    const paymentMethod = rawMethod === 'CREDIT_ADJUSTMENT' ? 'ADJUSTMENT' : rawMethod;
+    const invoiceId = body.invoiceId ?? body.invoice_id ?? null;
+    let farmerId = String(body.farmerId ?? body.farmer_id ?? '').trim();
+    if (!farmerId && invoiceId) {
+      const invEnv = await rawFetch<Row>(`/api/invoices/${invoiceId}`);
+      const inv = invEnv.data || {};
+      const farmer = (inv.farmer || {}) as Row;
+      farmerId = String(farmer.id ?? inv.farmerId ?? inv.farmer_id ?? '');
+    }
+    const amountPaid =
+      body.amountPaid !== undefined
+        ? Number(body.amountPaid)
+        : Number(body.amount_paise ?? 0) / 100;
+    const payload: Row = {
+      farmerId,
+      invoiceId: invoiceId ? String(invoiceId) : null,
+      amountPaid,
+      paymentMethod,
+      transactionRef: body.transactionRef ?? body.reference ?? null,
+    };
+    const env = await rawFetch<Row>('/api/payments', { method: 'POST', body: payload });
+    return { data: mapPayment(env.data || {}) as T, totalCount: null };
   }
 
   // Farmer detail

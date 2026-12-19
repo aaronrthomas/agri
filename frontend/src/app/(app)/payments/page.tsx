@@ -72,10 +72,11 @@ export default function PaymentsPage() {
       await apiRequest('/api/payments', {
         method: 'POST',
         body: {
-          invoice_id: Number(form.invoice_id),
-          amount_paise: amt,
-          method: form.method,
-          reference: form.reference.trim() || null,
+          farmerId: selectedInv?.farmer_id || undefined,
+          invoiceId: String(form.invoice_id),
+          amountPaid: amt / 100,
+          paymentMethod: form.method === 'credit_adjustment' ? 'ADJUSTMENT' : form.method.toUpperCase(),
+          transactionRef: form.reference.trim() || null,
         },
       });
       toast.success('Payment recorded!');
