@@ -1,0 +1,9 @@
+node_modules/
+dist/
+.env
+uploads/*
+!uploads/.gitkeep
+backups/*.dump
+backups/*.tar.gz
+*.log
+.DS_Store
