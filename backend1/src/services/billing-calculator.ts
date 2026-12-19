@@ -6,6 +6,8 @@ export interface JobBillingCalculationInput {
   agreedRate: number;
   startHourMeter: number;
   endHourMeter: number;
+  /** Agreed machine stoppage, not charged on hourly jobs */
+  downtimeHours?: number;
   completedAreaAcres: number;
   rentalDays?: number;
   additionalCharges?: number;
@@ -34,7 +36,7 @@ export function calculateJobBilling(input: JobBillingCalculationInput): JobBilli
   let unitLabel = 'UNIT';
 
   if (input.billingUnit === BillingUnit.HOUR) {
-    billableQuantity = totalOperatingHours;
+    billableQuantity = roundMoney(Math.max(0, totalOperatingHours - (input.downtimeHours ?? 0)));
     unitLabel = 'HOUR';
   } else if (input.billingUnit === BillingUnit.ACRE) {
     billableQuantity = roundMoney(Math.max(0, input.completedAreaAcres));

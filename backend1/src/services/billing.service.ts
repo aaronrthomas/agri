@@ -27,10 +27,11 @@ export const toolRentalService = {
     const res = await query(
       `SELECT tr.*,
               json_build_object('id', e.id, 'equipmentCode', e.equipment_code, 'name', e.name, 'status', e.status) AS equipment,
-              json_build_object('id', f.id, 'farmerCode', f.farmer_code, 'fullName', f.full_name, 'mobileNumber', f.mobile_number) AS farmer
+              json_build_object('id', f.id, 'farmerCode', f.farmer_code, 'fullName', f.full_name, 'mobileNumber', f.mobile_number, 'villageName', v.name) AS farmer
        FROM tool_rentals tr
        JOIN equipment e ON e.id = tr.equipment_id
        JOIN farmers f ON f.id = tr.farmer_id
+       JOIN villages v ON v.id = f.village_id
        ${where}
        ORDER BY tr.issue_date DESC`,
       values,
@@ -198,6 +199,23 @@ export const toolRentalService = {
   },
 };
 
+// Work details shown with an invoice, for both field jobs and tool rentals
+const INVOICE_DETAIL_COLUMNS = `
+  v.name AS village_name, v.district, b.booking_code, j.job_code, tr.rental_code,
+  COALESCE(je.name, tre.name) AS equipment_name, o.full_name AS operator_name, fld.name AS field_name,
+  jm.start_hour_meter, jm.end_hour_meter, jm.completed_area_acres, j.downtime_minutes,
+  (SELECT SUM(ii.quantity) FROM invoice_items ii WHERE ii.invoice_id = i.id AND ii.item_type = 'RENTAL') AS quantity`;
+const INVOICE_DETAIL_JOINS = `
+  JOIN villages v ON v.id = f.village_id
+  LEFT JOIN bookings b ON b.id = i.booking_id
+  LEFT JOIN fields fld ON fld.id = b.field_id
+  LEFT JOIN jobs j ON j.id = i.job_id
+  LEFT JOIN job_measurements jm ON jm.job_id = j.id
+  LEFT JOIN operators o ON o.id = j.operator_id
+  LEFT JOIN equipment je ON je.id = j.equipment_id
+  LEFT JOIN tool_rentals tr ON tr.id = i.tool_rental_id
+  LEFT JOIN equipment tre ON tre.id = tr.equipment_id`;
+
 export const billingService = {
   async generateInvoiceFromJob(
     data: {
@@ -211,7 +229,7 @@ export const billingService = {
     actorId: string,
   ) {
     const job = await queryOne<any>(
-      `SELECT j.id, j.job_code, j.booking_id,
+      `SELECT j.id, j.job_code, j.booking_id, j.downtime_minutes,
               b.farmer_id, b.billing_unit, b.agreed_rate, b.field_area_acres,
               rs.name AS service_name, rs.tax_applicable, rs.tax_rate_percent,
               e.equipment_code,
@@ -249,6 +267,7 @@ export const billingService = {
       agreedRate: toNum(job.agreed_rate),
       startHourMeter: toNum(job.start_hour_meter),
       endHourMeter: toNum(job.end_hour_meter ?? job.start_hour_meter),
+      downtimeHours: toNum(job.downtime_minutes) / 60,
       completedAreaAcres: toNum(job.billable_acres || job.field_area_acres),
       additionalCharges: data.additionalCharges ?? 0,
       discountAmount: data.discountAmount ?? 0,
@@ -416,9 +435,9 @@ export const billingService = {
     if (typeof params.status === 'string') { values.push(params.status); conds.push(`i.status = $${values.length}`); }
     const where = conds.length ? `WHERE ${conds.join(' AND ')}` : '';
     const res = await query(
-      `SELECT i.*,
+      `SELECT i.*, ${INVOICE_DETAIL_COLUMNS},
               json_build_object('id', f.id, 'farmerCode', f.farmer_code, 'fullName', f.full_name, 'mobileNumber', f.mobile_number) AS farmer
-       FROM invoices i JOIN farmers f ON f.id = i.farmer_id
+       FROM invoices i JOIN farmers f ON f.id = i.farmer_id ${INVOICE_DETAIL_JOINS}
        ${where} ORDER BY i.invoice_date DESC`,
       values,
     );
@@ -427,17 +446,8 @@ export const billingService = {
 
   async getInvoiceById(id: string) {
     const inv = await queryOne<any>(
-      `SELECT i.*, f.full_name AS farmer_name, f.farmer_code, f.mobile_number AS farmer_mobile,
-              v.name AS village_name, b.booking_code, j.job_code,
-              COALESCE(je.name, tre.name) AS equipment_name
-       FROM invoices i
-       JOIN farmers f ON f.id = i.farmer_id
-       JOIN villages v ON v.id = f.village_id
-       LEFT JOIN bookings b ON b.id = i.booking_id
-       LEFT JOIN jobs j ON j.id = i.job_id
-       LEFT JOIN equipment je ON je.id = j.equipment_id
-       LEFT JOIN tool_rentals tr ON tr.id = i.tool_rental_id
-       LEFT JOIN equipment tre ON tre.id = tr.equipment_id
+      `SELECT i.*, f.full_name AS farmer_name, f.farmer_code, f.mobile_number AS farmer_mobile, ${INVOICE_DETAIL_COLUMNS}
+       FROM invoices i JOIN farmers f ON f.id = i.farmer_id ${INVOICE_DETAIL_JOINS}
        WHERE i.id = $1`,
       [id],
     );
@@ -664,9 +674,10 @@ export const paymentService = {
     const where = conds.length ? `WHERE ${conds.join(' AND ')}` : '';
     const res = await query(
       `SELECT p.*, f.farmer_code AS "farmerCode", f.full_name AS "farmerName",
-              i.invoice_number AS "invoiceNumber", u.full_name AS "recordedByName"
+              i.invoice_number AS "invoiceNumber", u.full_name AS "recordedByName", v.name AS "villageName"
        FROM payments p
        JOIN farmers f ON f.id = p.farmer_id
+       JOIN villages v ON v.id = f.village_id
        LEFT JOIN invoices i ON i.id = p.invoice_id
        LEFT JOIN users u ON u.id = p.recorded_by_id
        ${where}

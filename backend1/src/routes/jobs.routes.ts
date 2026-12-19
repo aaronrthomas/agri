@@ -9,6 +9,7 @@ import {
   farmerConfirmationSchema,
   startJobSchema,
   submitJobSchema,
+  updateJobSchema,
 } from '../validators/operations.validator';
 import { asyncHandler } from '../utils/date';
 import { BadRequestError } from '../utils/errors';
@@ -32,6 +33,15 @@ router.get(
   asyncHandler(async (req, res) => {
     const job = await jobService.getJobById(req.params.id, req.user!);
     return sendSuccess(res, job);
+  }),
+);
+
+router.patch(
+  '/:id',
+  authorize(RoleName.ADMIN, RoleName.MANAGER),
+  validate({ body: updateJobSchema }),
+  asyncHandler(async (req, res) => {
+    return sendSuccess(res, await jobService.correctJob(req.params.id, req.body, req.user!.id), 'Job updated');
   }),
 );
 

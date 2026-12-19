@@ -56,6 +56,10 @@ export interface Equipment {
   id: string;
   name: string;
   category: string;
+  category_id: string;
+  /** Rental service used to book this machine */
+  service_id: string | null;
+  is_small_tool: boolean;
   registration_number: string | null;
   status: EquipmentStatus;
   effective_status?: EffectiveEquipmentStatus;
@@ -72,6 +76,18 @@ export interface Equipment {
   created_at: string;
 }
 
+/** Equipment category with the rate its machines share */
+export interface EquipmentCategory {
+  id: string;
+  code: string;
+  name: string;
+  isSmallTool: boolean;
+  rentalServiceId: string | null;
+  billingUnit: string | null;
+  rateAmount: string | null;
+  depositAmount: string | null;
+}
+
 export interface Operator {
   id: string;
   name: string;
@@ -85,6 +101,9 @@ export interface Operator {
 
 export interface Booking {
   id: string;
+  /** Readable number such as BKG-2026-0001 */
+  code: string;
+  allocation_id: string | null;
   farmer_id: string;
   farmer_name?: string;
   farmer_phone?: string;
@@ -96,56 +115,52 @@ export interface Booking {
   equipment_id: string;
   equipment_name?: string;
   equipment_category?: string;
-  equipment_registration?: string | null;
   equipment_status?: EquipmentStatus;
-  equipment_billing_unit?: BillingUnit;
-  equipment_rate_paise?: string;
   operator_id: string | null;
   operator_name?: string | null;
-  operator_phone?: string | null;
   start_at: string;
   end_at: string;
-  actual_start_at?: string | null;
   status: BookingStatus;
   agreed_rate_paise: string | null;
   agreed_billing_unit: BillingUnit | null;
   needs_rescheduling: boolean;
-  group_name: string | null;
   priority: number;
   notes: string | null;
   job_id?: string | null;
-  job_farmer_confirmed?: boolean | null;
-  invoice_id?: string | null;
   created_at: string;
 }
 
+export type JobStatus = 'assigned' | 'in_progress' | 'submitted' | 'confirmed' | 'disputed' | 'completed' | 'cancelled';
+
 export interface Job {
   id: string;
-  booking_id: string;
-  start_meter: string;
-  end_meter: string;
-  billable_hours?: string;
+  code: string;
+  status: JobStatus;
+  booking_code: string;
+  start_meter: string | null;
+  end_meter: string | null;
+  billable_hours: string;
   area_acres: string | null;
   downtime_hours: string;
   farmer_confirmed: boolean;
-  photo_url: string | null;
   notes: string | null;
-  completed_at: string;
-  farmer_id?: string;
-  farmer_name?: string;
-  farmer_village?: string;
-  equipment_id?: string;
-  equipment_name?: string;
-  equipment_category?: string;
-  operator_id?: string | null;
-  operator_name?: string | null;
-  start_at?: string;
-  end_at?: string;
-  agreed_rate_paise?: string | null;
-  agreed_billing_unit?: BillingUnit | null;
-  booking_status?: BookingStatus;
-  invoice_id?: string | null;
-  invoice_total_paise?: string | null;
+  completed_at: string | null;
+  farmer_name: string;
+  farmer_village: string;
+  field_area_acres: string | null;
+  equipment_id: string;
+  equipment_name: string;
+  /** Current reading of the machine, the default when a job starts */
+  equipment_meter: string;
+  equipment_status: EquipmentStatus;
+  operator_name: string;
+  start_at: string | null;
+  end_at: string | null;
+  agreed_rate_paise: string;
+  agreed_billing_unit: BillingUnit;
+  invoice_id: string | null;
+  invoice_code: string | null;
+  invoice_total_paise: string | null;
 }
 
 export interface FuelLog {
@@ -155,8 +170,7 @@ export interface FuelLog {
   equipment_category?: string;
   equipment_registration?: string | null;
   job_id: string | null;
-  booking_id?: string | null;
-  farmer_name?: string | null;
+  job_code?: string | null;
   litres: string;
   cost_paise: string;
   rate_per_litre_paise?: string | null;
@@ -173,7 +187,6 @@ export interface FuelSummary {
   by_equipment: {
     equipment_id: string;
     equipment_name: string;
-    category: string;
     total_litres: string;
     total_cost_paise: string;
     log_count: number;
@@ -186,6 +199,7 @@ export interface Tool {
   description: string | null;
   available: boolean;
   rate_paise: string;
+  late_fee_per_day_paise?: string;
   active_rental_id?: string | null;
   borrower_id?: string | null;
   borrower_name?: string | null;
@@ -260,7 +274,13 @@ export interface SparePartUsage {
 
 export interface Invoice {
   id: string;
-  booking_id: string;
+  code: string;
+  /** Booking or tool rental the invoice is for */
+  source_code: string;
+  rental_paise: string;
+  additional_paise: string;
+  tax_paise: string;
+  deposit_used_paise: string;
   total_paise: string;
   paid_paise: string;
   outstanding_paise: string;
@@ -295,7 +315,9 @@ export interface Invoice {
 
 export interface Payment {
   id: string;
+  code: string;
   invoice_id: string;
+  invoice_code: string | null;
   amount_paise: string;
   method: PaymentMethod;
   reference: string | null;
@@ -325,7 +347,6 @@ export interface FarmerDetail extends Farmer {
 export interface AnalyticsOverview {
   farmer_count: number;
   equipment_count: number;
-  operator_count: number;
   active_booking_count: number;
   completed_job_count: number;
   available_equipment_count: number;
@@ -350,7 +371,6 @@ export interface AnalyticsOverview {
     category: string;
     status: EquipmentStatus;
     engine_hours: string;
-    service_due_hours: string | null;
     jobs_completed: number;
     hours_worked: string;
     revenue_paise: string;
@@ -358,7 +378,6 @@ export interface AnalyticsOverview {
   }[];
   monthly_revenue: {
     label: string;
-    month: string;
     billed_paise: string;
     collected_paise: string;
     fuel_paise: string;
@@ -367,7 +386,6 @@ export interface AnalyticsOverview {
   village_dues: {
     village: string;
     outstanding_paise: string;
-    farmer_count: number;
   }[];
   low_stock_parts: SparePart[];
   service_due_equipment: Equipment[];

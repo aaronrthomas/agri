@@ -40,7 +40,10 @@ export const jobService = {
               o.operator_code AS "operatorCode", o.full_name AS "operatorName",
               jm.start_hour_meter AS "startHourMeter", jm.end_hour_meter AS "endHourMeter",
               jm.total_operating_hours AS "totalOperatingHours", jm.completed_area_acres AS "completedAreaAcres",
-              fc.status AS "confirmationStatus"
+              fc.status AS "confirmationStatus", b.farmer_id AS "farmerId",
+              ba.scheduled_start AS "scheduledStart", ba.scheduled_end AS "scheduledEnd",
+              e.hour_meter_reading AS "equipmentHourMeter", e.status AS "equipmentStatus",
+              i.id AS "invoiceId", i.invoice_number AS "invoiceNumber", i.total_amount AS "invoiceTotal"
        FROM jobs j
        JOIN bookings b ON b.id = j.booking_id
        JOIN farmers f ON f.id = b.farmer_id
@@ -51,8 +54,10 @@ export const jobService = {
        JOIN operators o ON o.id = j.operator_id
        LEFT JOIN job_measurements jm ON jm.job_id = j.id
        LEFT JOIN farmer_confirmations fc ON fc.job_id = j.id
+       LEFT JOIN booking_allocations ba ON ba.id = j.allocation_id
+       LEFT JOIN invoices i ON i.job_id = j.id AND i.status <> 'CANCELLED'
        ${where}
-       ORDER BY j.created_at DESC`,
+       ORDER BY COALESCE(j.submitted_at, j.created_at) DESC`,
       values,
     );
     return res.rows;
@@ -142,7 +147,11 @@ export const jobService = {
     }
 
     const totalHours = roundMoney(data.endHourMeter - startMeter);
-    const billableHours = job.billing_unit === BillingUnit.HOUR ? totalHours : totalHours;
+    const downtimeHours = data.downtimeMinutes / 60;
+    if (job.billing_unit === BillingUnit.HOUR && downtimeHours > totalHours) {
+      throw new BadRequestError('Downtime cannot be longer than the hours worked');
+    }
+    const billableHours = roundMoney(Math.max(0, totalHours - downtimeHours));
     let completedAreaAcres = toNum(job.field_area_acres);
     if (data.completedAreaValue > 0) {
       const converted = convertAreaToAcres(
@@ -224,6 +233,58 @@ export const jobService = {
     return updated;
   },
 
+  /** Corrects a submitted job. Once it has an invoice, the figures are final. */
+  async correctJob(
+    jobId: string,
+    data: { completedAreaAcres?: number | null; downtimeMinutes?: number; operatorRemarks?: string | null },
+    actorId: string,
+  ) {
+    const job = await queryOne<any>(
+      `SELECT j.*, jm.total_operating_hours, jm.completed_area_acres, b.billing_unit, i.invoice_number
+       FROM jobs j
+       JOIN bookings b ON b.id = j.booking_id
+       LEFT JOIN job_measurements jm ON jm.job_id = j.id
+       LEFT JOIN invoices i ON i.job_id = j.id AND i.status <> 'CANCELLED'
+       WHERE j.id = $1`,
+      [jobId],
+    );
+    if (!job) throw new NotFoundError('Job not found');
+    if (!job.submitted_at) throw new BadRequestError('Only completed jobs can be corrected');
+    if (job.invoice_number) throw new BadRequestError(`This job is already billed on invoice ${job.invoice_number}`);
+
+    const acres = data.completedAreaAcres ?? toNum(job.completed_area_acres);
+    const downtimeMinutes = data.downtimeMinutes ?? job.downtime_minutes;
+    const totalHours = toNum(job.total_operating_hours);
+    if (job.billing_unit === BillingUnit.HOUR && downtimeMinutes / 60 > totalHours) {
+      throw new BadRequestError('Downtime cannot be longer than the hours worked');
+    }
+
+    return withTransaction(async (client) => {
+      await query(
+        `UPDATE job_measurements
+         SET completed_area_acres = $1, billable_acres = $1, billable_hours = $2, updated_at = NOW()
+         WHERE job_id = $3`,
+        [acres, roundMoney(Math.max(0, totalHours - downtimeMinutes / 60)), jobId],
+        client,
+      );
+      const updated = await queryOne(
+        `UPDATE jobs SET downtime_minutes = $1, operator_remarks = COALESCE($2, operator_remarks), updated_at = NOW()
+         WHERE id = $3 RETURNING *`,
+        [downtimeMinutes, data.operatorRemarks ?? null, jobId],
+        client,
+      );
+      await auditService.log(
+        {
+          userId: actorId, action: 'CORRECT_JOB', entityType: 'JOB', entityId: jobId,
+          oldValues: { completedAreaAcres: toNum(job.completed_area_acres), downtimeMinutes: job.downtime_minutes },
+          newValues: { completedAreaAcres: acres, downtimeMinutes },
+        },
+        client,
+      );
+      return updated;
+    });
+  },
+
   async addPhotos(jobId: string, files: Array<{ path: string; originalname: string; mimetype: string; size: number }>, caption: string | undefined, userId: string) {
     const job = await queryOne('SELECT id FROM jobs WHERE id = $1', [jobId]);
     if (!job) throw new NotFoundError('Job not found');
@@ -269,7 +330,7 @@ export const jobService = {
 
       const nextStatus = data.status === ConfirmationStatus.APPROVED ? JobStatus.COMPLETED : JobStatus.DISPUTED;
       const updatedJob = await queryOne(
-        `UPDATE jobs SET status = $1, completed_at = CASE WHEN $1 = 'COMPLETED' THEN NOW() ELSE completed_at END, updated_at = NOW()
+        `UPDATE jobs SET status = $1, completed_at = CASE WHEN $1::"JobStatus" = 'COMPLETED' THEN NOW() ELSE completed_at END, updated_at = NOW()
          WHERE id = $2 RETURNING *`,
         [nextStatus, jobId],
         client,

@@ -15,6 +15,9 @@ export const createMaintenanceSchema = z.object({
   mechanicPhone: z.string().max(20).optional().nullable(),
   meterReadingAtReport: z.coerce.number().min(0).optional().nullable(),
   markOutOfService: z.boolean().default(true),
+  laborCost: z.coerce.number().min(0).default(0),
+  /** The work is already finished, so the record is saved as completed */
+  completed: z.boolean().default(false),
 });
 
 export const updateMaintenanceSchema = z.object({
@@ -33,7 +36,7 @@ export const useSparePartSchema = z.object({
 });
 
 export const createSparePartSchema = z.object({
-  partCode: z.string().min(2).max(40),
+  partCode: z.string().min(2).max(40).optional(),
   name: z.string().min(2).max(150),
   category: z.string().max(80).optional().nullable(),
   unit: z.string().max(20).default('PCS'),
@@ -42,6 +45,21 @@ export const createSparePartSchema = z.object({
   unitCost: z.coerce.number().min(0).default(0),
   supplierName: z.string().max(150).optional().nullable(),
   storageLocation: z.string().max(100).optional().nullable(),
+});
+
+export const updateSparePartSchema = z.object({
+  name: z.string().min(2).max(150).optional(),
+  category: z.string().max(80).optional().nullable(),
+  unit: z.string().min(1).max(20).optional(),
+  currentStock: z.coerce.number().min(0).optional(),
+  minStockLevel: z.coerce.number().min(0).optional(),
+  unitCost: z.coerce.number().min(0).optional(),
+});
+
+export const usePartOnEquipmentSchema = z.object({
+  equipmentId: z.string().uuid(),
+  quantityUsed: z.coerce.number().positive(),
+  remarks: z.string().max(500).optional().nullable(),
 });
 
 export const adjustStockSchema = z.object({

@@ -38,6 +38,13 @@ describe('API Security & Contract Tests', () => {
     }
   });
 
+  it('rejects unauthenticated deletes with 401', async () => {
+    for (const path of ['farmers', 'fields', 'equipment', 'operators', 'inventory']) {
+      const res = await request(app).delete(`/api/${path}/00000000-0000-0000-0000-000000000000`);
+      expect(res.status).toBe(401);
+    }
+  });
+
   it('validates login request payload and returns 400 for missing fields', async () => {
     const res = await request(app).post('/api/auth/login').send({ username: '' });
     expect(res.status).toBe(400);

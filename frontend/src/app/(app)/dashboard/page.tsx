@@ -245,7 +245,7 @@ export default function DashboardPage() {
                   <div key={bk.id} className="flex items-center justify-between gap-3 bg-white rounded-xl border border-rose-100 px-3.5 py-2.5 text-xs">
                     <div className="min-w-0">
                       <p className="font-semibold text-slate-900 truncate">
-                        #{bk.id} · {bk.equipment_name}
+                        {bk.code} · {bk.equipment_name}
                       </p>
                       <p className="text-slate-500 truncate">
                         {bk.farmer_name} ({bk.farmer_village}) · {formatDateTime(bk.start_at)}

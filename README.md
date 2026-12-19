@@ -15,15 +15,15 @@
 1. **Authentication & RBAC** — JWT login/logout, role-based access for `owner`, `manager`, `staff`, and `operator`, owner user administration (`/users`), protected routes.
 2. **Farmer Management** — CRUD, search, village filter, pagination, detailed farmer profile drawer with fields, bookings, invoices, tool rentals & outstanding khata balance.
 3. **Field Management** — Associate fields with farmers, track village, crop & acreage, search/filter/CRUD.
-4. **Equipment Management** — Tractors, seed drills, combine harvesters, straw reapers; `available` / `rented` / `maintenance` / `retired` statuses; engine hours & service-due alerts; rate editing (preserves locked booking rates).
+4. **Equipment Management** — Tractors, seed drills, combine harvesters, straw reapers; `available` / `rented` / `maintenance` / `retired` statuses; engine hours & service-due alerts; rate editing per category (existing bookings keep their agreed rate).
 5. **Operator Management** — Profiles, active toggle, conflict-free assignment enforcement, operator schedule drawer.
-6. **Bookings & Scheduling** — List & calendar scheduling views, live equipment & operator availability checks, confirm/start/cancel/reschedule workflows, rate locking on confirm, breakdown rescheduling alerts.
-7. **Job Management** — Complete ongoing jobs with start/end meter, downtime, area acres, farmer confirmation; verify/adjust unbilled records.
+6. **Bookings & Scheduling** — List & calendar scheduling views, live equipment & operator availability checks, confirm/start/cancel/reschedule workflows, rate locked when booked, breakdown rescheduling alerts.
+7. **Job Management** — Start and complete jobs with start/end meter, downtime (not charged on hourly jobs), area acres, farmer confirmation; verify/adjust unbilled records.
 8. **Fuel Management** — Record diesel refills linked to equipment & jobs (validated server-side), fuel expense summaries & Recharts bar chart.
 9. **Maintenance Management** — Service, breakdown & repair logging; automatic maintenance status & booking rescheduling alerts; direct compatible-equipment rescheduling.
 10. **Small Tool Rentals** — Tool catalog, checkout with security deposit, return workflow with live late/damage fee & refund calculation, overdue tracking & rental history.
 11. **Spare Parts Inventory** — Stock tracking, reorder thresholds, low-stock alerts, atomic usage deduction & usage history.
-12. **Billing & Invoicing** — Auto-calculated from verified jobs using locked `agreed_rate_paise`, authorized discounts (owner/manager only), duplicate invoice prevention, printable receipt layout.
+12. **Billing & Invoicing** — Auto-calculated from verified jobs using the booking's agreed rate, authorized discounts (owner/manager only), duplicate invoice prevention, printable receipt layout.
 13. **Payments & Credit Management** — Partial & full payments (`cash`, `upi`, `credit_adjustment`), over-payment prevention, paid/partial/unpaid statuses, payment history.
 14. **Analytics Dashboard** — 12 live KPI cards + Recharts charts (6-month revenue vs costs, fleet status donut, booking status bar, village outstanding dues) + equipment utilization table + alert panels.
 

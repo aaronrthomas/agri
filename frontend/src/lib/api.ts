@@ -1,3 +1,17 @@
+import type {
+  AnalyticsOverview,
+  Booking,
+  Equipment,
+  Farmer,
+  FuelLog,
+  Invoice,
+  Job,
+  MaintenanceRecord,
+  Payment,
+  SparePart,
+  ToolRental,
+} from '@/types';
+
 export const API_BASE_URL = (
   process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000'
 ).replace(/\/+$/, '');
@@ -119,10 +133,14 @@ function mapField(fld: Row) {
     farmer_phone: String(farmer.mobileNumber ?? ''),
     name: String(fld.name ?? 'Field'),
     village: String(village.name ?? fld.villageName ?? '—'),
-    crop: (fld.cropType as string | null) ?? (fld.crop as string | null) ?? null,
+    crop: fld.cropType ? String(fld.cropType).toLowerCase() : null,
     area_acres: String(fld.areaAcres ?? fld.area_acres ?? 0),
     created_at: String(fld.createdAt ?? new Date().toISOString()),
   };
+}
+
+function mapBillingUnit(unit: unknown) {
+  return String(unit ?? 'HOUR').toLowerCase() as 'hour' | 'acre' | 'day';
 }
 
 function mapEquipmentStatus(status: unknown): 'available' | 'maintenance' | 'retired' {
@@ -146,22 +164,83 @@ function mapEquipment(e: Row) {
   return {
     id: String(e.id ?? ''),
     name: String(e.name ?? ''),
-    category: String(category.name ?? e.category ?? 'Equipment'),
-    registration_number: (e.registrationNumber as string | null) ?? (e.equipmentCode as string | null) ?? null,
+    category: String(category.name ?? 'Equipment'),
+    category_id: String(category.id ?? ''),
+    service_id: (e.rentalServiceId as string | null) ?? null,
+    is_small_tool: Boolean(category.isSmallTool),
+    registration_number: (e.registrationNumber as string | null) ?? null,
     status: baseStatus,
     effective_status: effectiveStatus,
-    billing_unit: 'hour' as const,
-    rate_paise: rupeesToPaise(e.rate ?? 1000),
+    billing_unit: mapBillingUnit(e.billingUnit),
+    rate_paise: rupeesToPaise(e.rateAmount),
     service_due_hours:
       e.nextServiceDueHours !== null && e.nextServiceDueHours !== undefined
         ? String(e.nextServiceDueHours)
         : null,
     engine_hours: String(e.hourMeterReading ?? 0),
     service_overdue: e.serviceStatus === 'OVERDUE',
-    completed_jobs: 0,
-    total_fuel_cost_paise: '0',
-    total_fuel_litres: '0',
+    completed_jobs: Number(e.completedJobs ?? 0),
+    total_fuel_cost_paise: rupeesToPaise(e.fuelCost),
+    current_farmer_name: (e.currentFarmerName as string | null) ?? null,
     created_at: String(e.createdAt ?? new Date().toISOString()),
+  };
+}
+
+function mapTool(tool: Row, rental?: Row) {
+  const farmer = (rental?.farmer || {}) as Row;
+  return {
+    id: String(tool.id ?? ''),
+    name: String(tool.name ?? ''),
+    description: (tool.notes as string | null) ?? null,
+    available: !rental && tool.status === 'AVAILABLE',
+    rate_paise: rupeesToPaise(rental?.daily_rate ?? tool.rateAmount),
+    late_fee_per_day_paise: rupeesToPaise(rental?.late_fee_per_day),
+    active_rental_id: rental ? String(rental.id) : null,
+    borrower_name: (farmer.fullName as string | undefined) ?? null,
+    borrower_phone: (farmer.mobileNumber as string | undefined) ?? null,
+    checkout_at: rental ? String(rental.issue_date) : null,
+    due_at: rental ? String(rental.expected_return_date) : null,
+    active_deposit_paise: rental ? rupeesToPaise(rental.deposit_amount) : null,
+    is_overdue: rental ? new Date(String(rental.expected_return_date)) < new Date() : false,
+  };
+}
+
+function mapToolRental(r: Row) {
+  const tool = (r.equipment || {}) as Row;
+  const farmer = (r.farmer || {}) as Row;
+  const lateMs = r.actual_return_date ? 0 : Date.now() - new Date(String(r.expected_return_date)).getTime();
+  return {
+    id: String(r.id ?? ''),
+    tool_id: String(r.equipment_id ?? ''),
+    tool_name: String(tool.name ?? ''),
+    farmer_id: String(r.farmer_id ?? ''),
+    farmer_name: String(farmer.fullName ?? ''),
+    farmer_phone: String(farmer.mobileNumber ?? ''),
+    farmer_village: String(farmer.villageName ?? ''),
+    checkout_at: String(r.issue_date),
+    due_at: String(r.expected_return_date),
+    returned_at: (r.actual_return_date as string | null) ?? null,
+    condition_out: (r.checkout_remarks as string | null) ?? null,
+    condition_in: (r.return_remarks as string | null) ?? null,
+    deposit_paise: rupeesToPaise(r.deposit_amount),
+    late_fee_paise: rupeesToPaise(r.late_fee_amount),
+    damage_fee_paise: rupeesToPaise(r.damage_charge),
+    refund_paise: rupeesToPaise(r.refundable_balance),
+    is_overdue: lateMs > 0,
+    days_overdue: Math.max(0, Math.ceil(lateMs / 86400000)),
+  };
+}
+
+function mapSparePart(p: Row) {
+  return {
+    id: String(p.id ?? ''),
+    name: String(p.name ?? ''),
+    quantity: Number(p.current_stock ?? 0),
+    reorder_level: Number(p.min_stock_level ?? 0),
+    category: (p.category as string | null) ?? null,
+    unit: String(p.unit ?? 'PCS'),
+    unit_cost_paise: rupeesToPaise(p.unit_cost),
+    is_low_stock: Boolean(p.isLowStock),
   };
 }
 
@@ -170,28 +249,20 @@ function mapOperator(o: Row) {
     id: String(o.id ?? ''),
     name: String(o.fullName ?? o.name ?? ''),
     phone: (o.mobileNumber as string | null) ?? null,
-    active: o.employmentStatus ? String(o.employmentStatus).toUpperCase() === 'ACTIVE' : true,
+    active: o.employmentStatus === 'ACTIVE' && o.isAvailable !== false,
     user_id: (o.userId as string | null) ?? null,
     linked_user_email: null,
-    active_bookings_count: Number(o.activeBookingsCount ?? 0),
+    active_bookings_count: Number(o.activeJobsCount ?? 0),
     completed_jobs_count: Number(o.completedJobsCount ?? 0),
   };
 }
 
-function mapBookingStatus(status: unknown): 'requested' | 'confirmed' | 'in_progress' | 'completed' | 'cancelled' {
-  switch (String(status ?? '').toUpperCase()) {
-    case 'CONFIRMED':
-    case 'SCHEDULED':
-      return 'confirmed';
-    case 'IN_PROGRESS':
-      return 'in_progress';
-    case 'COMPLETED':
-      return 'completed';
-    case 'CANCELLED':
-      return 'cancelled';
-    default:
-      return 'requested';
-  }
+// A booking is confirmed once a machine and operator are allocated, which also creates its job
+function mapBookingStatus(b: Row): 'requested' | 'confirmed' | 'in_progress' | 'completed' | 'cancelled' {
+  if (b.status === 'CANCELLED') return 'cancelled';
+  if (b.status === 'COMPLETED') return 'completed';
+  if (!b.jobId) return 'requested';
+  return b.jobStatus === 'ASSIGNED' ? 'confirmed' : 'in_progress';
 }
 
 function mapBooking(b: Row) {
@@ -199,41 +270,103 @@ function mapBooking(b: Row) {
   const field = (b.field || {}) as Row;
   const village = (b.village || {}) as Row;
   const service = (b.rentalService || {}) as Row;
-  const dateStr = String(b.requiredDate ?? b.createdAt ?? new Date().toISOString()).slice(0, 10);
-  const startRaw = b.preferredStartTime ? String(b.preferredStartTime) : `${dateStr}T09:00:00Z`;
-  const startIso = startRaw.includes('T') ? startRaw : `${dateStr}T${startRaw}`;
-  const endRaw = b.preferredEndTime ? String(b.preferredEndTime) : '';
-  const endIso = endRaw
-    ? endRaw.includes('T')
-      ? endRaw
-      : `${dateStr}T${endRaw}`
-    : new Date(new Date(startIso).getTime() + 2 * 3600000).toISOString();
-
+  const status = mapBookingStatus(b);
+  const equipmentStatus = mapEquipmentStatus(b.equipmentStatus);
   return {
     id: String(b.id ?? ''),
-    farmer_id: String(farmer.id ?? b.farmerId ?? ''),
-    farmer_name: String(farmer.fullName ?? b.farmerName ?? '—'),
+    code: String(b.bookingCode ?? ''),
+    allocation_id: (b.allocationId as string | null) ?? null,
+    job_id: (b.jobId as string | null) ?? null,
+    farmer_id: String(farmer.id ?? ''),
+    farmer_name: String(farmer.fullName ?? '—'),
     farmer_phone: String(farmer.mobileNumber ?? ''),
-    farmer_village: String(village.name ?? b.villageName ?? '—'),
+    farmer_village: String(village.name ?? '—'),
     field_id: (field.id as string | null) ?? null,
     field_name: (field.name as string | null) ?? null,
     field_crop: (b.cropType as string | null) ?? null,
-    field_area_acres: field.areaAcres !== undefined ? String(field.areaAcres) : String(b.fieldAreaAcres ?? ''),
-    equipment_id: String(b.requestedEquipmentId ?? ''),
-    equipment_name: String(service.name ?? b.serviceName ?? 'Equipment'),
-    equipment_category: String(service.name ?? ''),
-    operator_id: (b.preferredOperatorId as string | null) ?? null,
-    operator_name: null,
-    start_at: startIso,
-    end_at: endIso,
-    status: mapBookingStatus(b.status),
-    agreed_rate_paise: rupeesToPaise(b.agreedRate ?? 0),
-    agreed_billing_unit: String(b.billingUnit ?? 'HOUR').toLowerCase() as 'hour' | 'acre' | 'day',
-    needs_rescheduling: false,
-    group_name: null,
+    field_area_acres: String(b.fieldAreaAcres ?? ''),
+    equipment_id: String(b.equipmentId ?? ''),
+    equipment_name: String(b.equipmentName ?? service.name ?? 'Equipment'),
+    equipment_category: String(b.categoryName ?? ''),
+    equipment_status: equipmentStatus,
+    operator_id: (b.operatorId as string | null) ?? null,
+    operator_name: (b.operatorName as string | null) ?? null,
+    start_at: String(b.scheduledStart ?? b.preferredStartTime),
+    end_at: String(b.scheduledEnd ?? b.preferredEndTime),
+    status,
+    agreed_rate_paise: rupeesToPaise(b.agreedRate),
+    agreed_billing_unit: mapBillingUnit(b.billingUnit),
+    needs_rescheduling: ['ASSIGNED', 'IN_PROGRESS'].includes(String(b.jobStatus)) && equipmentStatus !== 'available',
     priority: Number(b.priorityScore ?? 0),
     notes: (b.specialInstructions as string | null) ?? null,
-    created_at: String(b.createdAt ?? new Date().toISOString()),
+    created_at: String(b.createdAt ?? ''),
+  };
+}
+
+function mapJob(j: Row) {
+  return {
+    id: String(j.id ?? ''),
+    code: String(j.job_code ?? ''),
+    status: String(j.status ?? '').toLowerCase(),
+    booking_code: String(j.bookingCode ?? ''),
+    start_meter: (j.startHourMeter as string | null) ?? null,
+    end_meter: (j.endHourMeter as string | null) ?? null,
+    billable_hours: String(
+      Math.max(0, Number(j.endHourMeter ?? 0) - Number(j.startHourMeter ?? 0) - Number(j.downtime_minutes ?? 0) / 60),
+    ),
+    area_acres: (j.completedAreaAcres as string | null) ?? null,
+    downtime_hours: String(Number(j.downtime_minutes ?? 0) / 60),
+    farmer_confirmed: j.status === 'COMPLETED',
+    notes: (j.operator_remarks as string | null) ?? null,
+    completed_at: (j.submitted_at as string | null) ?? null,
+    farmer_name: String(j.farmerName ?? '—'),
+    farmer_village: String(j.villageName ?? '—'),
+    field_area_acres: (j.fieldAreaAcres as string | null) ?? null,
+    equipment_id: String(j.equipment_id ?? ''),
+    equipment_name: String(j.equipmentName ?? ''),
+    equipment_meter: String(j.equipmentHourMeter ?? 0),
+    equipment_status: mapEquipmentStatus(j.equipmentStatus),
+    operator_name: String(j.operatorName ?? ''),
+    start_at: (j.scheduledStart as string | null) ?? null,
+    end_at: (j.scheduledEnd as string | null) ?? null,
+    agreed_rate_paise: rupeesToPaise(j.agreedRate),
+    agreed_billing_unit: mapBillingUnit(j.billingUnit),
+    invoice_id: (j.invoiceId as string | null) ?? null,
+    invoice_code: (j.invoiceNumber as string | null) ?? null,
+    invoice_total_paise: j.invoiceId ? rupeesToPaise(j.invoiceTotal) : null,
+  };
+}
+
+function mapFuelLog(f: Row) {
+  return {
+    id: String(f.id ?? ''),
+    equipment_id: String(f.equipment_id ?? ''),
+    equipment_name: String(f.equipmentName ?? ''),
+    job_id: (f.job_id as string | null) ?? null,
+    job_code: (f.jobCode as string | null) ?? null,
+    litres: String(f.quantity_liters ?? 0),
+    cost_paise: rupeesToPaise(f.total_cost),
+    rate_per_litre_paise: f.rate_per_liter ? rupeesToPaise(f.rate_per_liter) : null,
+    notes: (f.remarks as string | null) ?? (f.supplier_name as string | null) ?? null,
+    filled_at: String(f.refill_date),
+  };
+}
+
+const MAINTENANCE_KINDS: Record<string, string> = { BREAKDOWN: 'breakdown', REPAIR: 'repair' };
+
+function mapMaintenance(m: Row) {
+  const equipment = (m.equipment || {}) as Row;
+  return {
+    id: String(m.id ?? ''),
+    equipment_id: String(m.equipment_id ?? ''),
+    equipment_name: String(equipment.name ?? ''),
+    registration_number: (equipment.equipmentCode as string | null) ?? null,
+    kind: MAINTENANCE_KINDS[String(m.maintenance_type)] ?? 'service',
+    notes: (m.problem_description as string | null) ?? null,
+    mechanic: (m.assigned_mechanic as string | null) ?? null,
+    cost_paise: rupeesToPaise(m.total_repair_cost),
+    at_engine_hours: (m.meter_reading_at_report as string | null) ?? null,
+    recorded_at: String(m.reported_date),
   };
 }
 
@@ -244,23 +377,40 @@ function mapInvoice(inv: Row) {
     rawStatus === 'PAID' ? 'paid' : rawStatus === 'PARTIALLY_PAID' ? 'partial' : 'unpaid';
   return {
     id: String(inv.id ?? ''),
-    booking_id: String(inv.booking_id ?? inv.bookingId ?? inv.invoice_number ?? ''),
-    total_paise: rupeesToPaise(inv.total_amount ?? inv.totalAmount ?? 0),
-    paid_paise: rupeesToPaise(inv.amount_paid ?? inv.amountPaid ?? 0),
-    outstanding_paise: rupeesToPaise(inv.outstanding_balance ?? inv.outstandingBalance ?? 0),
-    quantity_thousandths: '1000',
-    rate_paise: rupeesToPaise(inv.rental_amount ?? inv.total_amount ?? 0),
-    discount_paise: rupeesToPaise(inv.discount_amount ?? 0),
-    created_at: String(inv.invoice_date ?? inv.created_at ?? new Date().toISOString()),
-    farmer_id: String(farmer.id ?? inv.farmer_id ?? inv.farmerId ?? ''),
+    code: String(inv.invoice_number ?? ''),
+    source_code: String(inv.booking_code ?? inv.rental_code ?? '—'),
+    total_paise: rupeesToPaise(inv.total_amount),
+    paid_paise: rupeesToPaise(inv.amount_paid),
+    outstanding_paise: rupeesToPaise(inv.outstanding_balance),
+    quantity_thousandths: String(Math.round(Number(inv.quantity ?? 0) * 1000)),
+    rate_paise: rupeesToPaise(inv.applied_rate),
+    rental_paise: rupeesToPaise(inv.rental_amount),
+    additional_paise: rupeesToPaise(inv.additional_charges),
+    discount_paise: rupeesToPaise(inv.discount_amount),
+    tax_paise: rupeesToPaise(inv.tax_amount),
+    deposit_used_paise: rupeesToPaise(inv.deposit_adjustment),
+    created_at: String(inv.invoice_date ?? inv.created_at),
+    farmer_id: String(farmer.id ?? inv.farmer_id ?? ''),
     farmer_name: String(farmer.fullName ?? inv.farmer_name ?? '—'),
     farmer_phone: String(farmer.mobileNumber ?? inv.farmer_mobile ?? ''),
     farmer_village: String(inv.village_name ?? '—'),
-    equipment_name: String(inv.equipment_name ?? inv.source_type ?? 'Rental'),
+    farmer_district: (inv.district as string | null) ?? null,
+    equipment_name: String(inv.equipment_name ?? 'Rental'),
+    operator_name: (inv.operator_name as string | null) ?? null,
+    field_name: (inv.field_name as string | null) ?? null,
+    agreed_billing_unit: mapBillingUnit(inv.billing_unit),
+    start_meter: (inv.start_hour_meter as string | null) ?? null,
+    end_meter: (inv.end_hour_meter as string | null) ?? null,
+    downtime_hours: String(Number(inv.downtime_minutes ?? 0) / 60),
+    area_acres: (inv.completed_area_acres as string | null) ?? null,
     payment_status: paymentStatus as 'paid' | 'partial' | 'unpaid',
-    farmer_confirmed: true,
-    payments: [],
+    payments: (Array.isArray(inv.payments) ? (inv.payments as Row[]) : []).map(mapPayment),
   };
+}
+
+/** UI payment method -> backend1 payment method */
+export function toPaymentMethod(method: string): string {
+  return method === 'credit_adjustment' ? 'ADJUSTMENT' : method.toUpperCase();
 }
 
 function mapPayment(p: Row) {
@@ -268,73 +418,62 @@ function mapPayment(p: Row) {
   const method = rawMethod === 'upi' ? 'upi' : rawMethod === 'cash' ? 'cash' : 'credit_adjustment';
   return {
     id: String(p.id ?? ''),
-    invoice_id: String(p.invoice_id ?? p.invoiceId ?? ''),
+    code: String(p.payment_code ?? ''),
+    invoice_id: String(p.invoice_id ?? ''),
+    invoice_code: (p.invoiceNumber as string | null) ?? null,
     amount_paise: rupeesToPaise(p.amount_paid ?? p.amountPaid ?? 0),
     method: method as 'cash' | 'upi' | 'credit_adjustment',
     reference: (p.transaction_ref as string | null) ?? (p.receipt_number as string | null) ?? null,
     created_at: String(p.payment_date ?? p.created_at ?? new Date().toISOString()),
-    farmer_name: String(p.farmer_name ?? p.farmerName ?? '—'),
-    equipment_name: String(p.invoice_number ?? ''),
+    farmer_name: String(p.farmerName ?? '—'),
+    farmer_village: String(p.villageName ?? ''),
   };
 }
 
-function mapDashboardToOverview(stats: Row) {
-  const farmers = (stats.farmers || {}) as Row;
-  const equipment = (stats.equipment || {}) as Row;
-  const bookings = (stats.bookings || {}) as Row;
-  const financials = (stats.financials || {}) as Row;
-  return {
-    farmer_count: Number(farmers.totalRegistered ?? 0),
-    equipment_count: Number(equipment.total ?? 0),
-    operator_count: 0,
-    active_booking_count: Number(bookings.pending ?? 0),
-    completed_job_count: Number(bookings.completed ?? 0),
-    available_equipment_count: Number(equipment.available ?? 0),
-    rented_equipment_count: Number(equipment.currentlyRented ?? 0) + Number(equipment.reserved ?? 0),
-    maintenance_equipment_count: Number(equipment.underMaintenance ?? 0),
-    retired_equipment_count: Number(equipment.outOfService ?? 0),
-    fuel_expense_paise: rupeesToPaise(financials.fuelExpenses ?? 0),
-    fuel_litres_total: '0',
-    maintenance_cost_paise: rupeesToPaise(financials.maintenanceExpenses ?? 0),
-    maintenance_alert_count: Number(equipment.underMaintenance ?? 0),
-    low_stock_alert_count: 0,
-    overdue_tool_count: 0,
-    bookings: [
-      { status: 'requested', count: Number(bookings.pending ?? 0) },
-      { status: 'completed', count: Number(bookings.completed ?? 0) },
-    ],
-    billing: {
-      billed_paise: rupeesToPaise(financials.totalRevenue ?? 0),
-      collected_paise: rupeesToPaise(financials.totalCollected ?? 0),
-      outstanding_paise: rupeesToPaise(financials.totalOutstandingDues ?? 0),
-    },
-    equipment_utilization: [],
-    monthly_revenue: [],
-    village_dues: [],
-    low_stock_parts: [],
-    service_due_equipment: [],
-  };
-}
-
-// GET list endpoints: frontend path -> backend1 path + row mapper
-const LIST_ROUTES: Record<string, { path: string; map: (row: Row) => unknown }> = {
+// GET list endpoints: frontend path -> backend1 path + row mapper.
+// localSearch: backend1 has no search here, so the mapped rows are searched instead.
+const LIST_ROUTES: Record<string, { path: string; map: (row: Row) => Row; localSearch?: boolean }> = {
   '/api/users': { path: '/api/auth/users', map: mapUser },
   '/api/farmers': { path: '/api/farmers', map: mapFarmer },
-  '/api/fields': { path: '/api/fields', map: mapField },
+  '/api/fields': { path: '/api/fields', map: mapField, localSearch: true },
   '/api/equipment': { path: '/api/equipment', map: mapEquipment },
   '/api/operators': { path: '/api/operators', map: mapOperator },
-  '/api/bookings': { path: '/api/bookings', map: mapBooking },
-  '/api/invoices': { path: '/api/invoices', map: mapInvoice },
+  '/api/bookings': { path: '/api/bookings', map: mapBooking, localSearch: true },
+  '/api/alerts/maintenance': { path: '/api/bookings?needsRescheduling=true', map: mapBooking },
+  '/api/jobs': { path: '/api/jobs', map: mapJob },
+  '/api/fuel-logs': { path: '/api/fuel', map: mapFuelLog },
+  '/api/maintenance': { path: '/api/maintenance', map: mapMaintenance },
+  '/api/invoices': { path: '/api/invoices', map: mapInvoice, localSearch: true },
   '/api/payments': { path: '/api/payments', map: mapPayment },
+  '/api/spare-parts': { path: '/api/inventory', map: mapSparePart },
+  '/api/tools/rentals': { path: '/api/tool-rentals', map: mapToolRental },
 };
 
-// Endpoints that only differ by name (rows are passed through unmapped)
-const RENAMED_ROUTES: Record<string, string> = {
-  '/api/fuel-logs': '/api/fuel',
-  '/api/spare-parts': '/api/inventory',
-  '/api/tools': '/api/tool-rentals',
-  '/api/tools/rentals': '/api/tool-rentals',
-};
+// Create, update and delete calls that have a different path in backend1 (first match wins)
+const WRITE_PREFIXES: Array<[string, string]> = [
+  ['/api/tools/rentals', '/api/tool-rentals'],
+  ['/api/tools', '/api/equipment'],
+  ['/api/spare-parts', '/api/inventory'],
+  ['/api/fuel-logs', '/api/fuel'],
+];
+
+// Filters that use UI values, applied to the mapped rows
+const UI_FILTERS = ['status', 'kind', 'method', 'category', 'farmer_id', 'equipment_id', 'operator_id'];
+
+function filterRows(rows: Row[], filters: Array<[string, string]>, search: string): Row[] {
+  const words = search.toLowerCase();
+  return rows.filter(
+    (row) =>
+      filters.every(([key, value]) => {
+        const actual = key === 'status' ? row.effective_status ?? row.payment_status ?? row.status : row[key];
+        return actual === value;
+      }) &&
+      (!words ||
+        Object.entries(row).some(
+          ([key, v]) => !/(^|_)id$/.test(key) && typeof v === 'string' && v.toLowerCase().includes(words),
+        )),
+  );
+}
 
 // Raw HTTP call to backend1
 async function rawFetch<T>(path: string, opts: RequestOptions = {}): Promise<Backend1Envelope<T>> {
@@ -375,27 +514,135 @@ async function rawFetch<T>(path: string, opts: RequestOptions = {}): Promise<Bac
         window.dispatchEvent(new Event('agritech:unauthorized'));
       }
     }
-    let errMsg = json?.message || json?.error || `Request failed (${res.status})`;
-    const fieldErrs =
-      (json?.errors as { fieldErrors?: Record<string, string[]> } | undefined)?.fieldErrors ??
-      (json as { details?: { fieldErrors?: Record<string, string[]> } } | null)?.details?.fieldErrors;
-    if (fieldErrs && typeof fieldErrs === 'object') {
-      const parts = Object.entries(fieldErrs)
-        .filter(([, msgs]) => Array.isArray(msgs) && msgs.length > 0)
-        .map(([field, msgs]) => `${field}: ${msgs[0]}`);
-      if (parts.length > 0) {
-        errMsg = `${errMsg} — ${parts.join(', ')}`;
-      }
-    }
-    throw new ApiError(res.status, errMsg, json?.errors);
+    // Validation errors name the fields, e.g. "mobileNumber: String must contain at least 10 character(s)"
+    const fieldErrors = (json?.errors as { fieldErrors?: Record<string, string[]> } | undefined)?.fieldErrors ?? {};
+    const details = Object.entries(fieldErrors).map(([field, messages]) => `${field}: ${messages[0]}`);
+    const message = json?.message || json?.error || `Request failed (${res.status})`;
+    throw new ApiError(res.status, [message, ...details].join(' — '), json?.errors);
   }
 
   return json || {};
 }
 
+/** Keeps the digits of a phone number and drops the 91 country code */
+export function cleanMobile(phone: unknown): string {
+  const digits = String(phone ?? '').replace(/\D/g, '');
+  return digits.length === 12 && digits.startsWith('91') ? digits.slice(2) : digits;
+}
+
+/** Forms take a village name, backend1 wants its id */
+async function findOrCreateVillage(name: string, district = ''): Promise<string> {
+  const villages = await rawFetch<Array<{ id: string; name: string }>>('/api/farmers/villages');
+  const existing = (villages.data ?? []).find((v) => v.name.toLowerCase() === name.trim().toLowerCase());
+  if (existing) return existing.id;
+  const created = await rawFetch<{ id: string }>('/api/farmers/villages', {
+    method: 'POST',
+    body: {
+      name: name.trim(),
+      district: district.trim() || 'Indore',
+      state: 'Madhya Pradesh',
+      bighaToAcreFactor: 0.62,
+      defaultTravelMins: 20,
+    },
+  });
+  return created.data!.id;
+}
+
 export async function apiRequest<T>(path: string, opts: RequestOptions = {}): Promise<T> {
   const { data } = await apiRequestWithMeta<T>(path, opts);
   return data;
+}
+
+function sumPaise<R>(rows: R[], amount: (row: R) => string | null | undefined): string {
+  return String(rows.reduce((total, row) => total + Number(amount(row) ?? 0), 0));
+}
+
+/** Dashboard figures, worked out from the same lists the other pages show */
+async function loadOverview(): Promise<AnalyticsOverview> {
+  const [farmers, equipment, bookings, jobs, invoices, payments, fuel, maintenance, parts, rentals] = await Promise.all([
+    apiRequest<Farmer[]>('/api/farmers'),
+    apiRequest<Equipment[]>('/api/equipment'),
+    apiRequest<Booking[]>('/api/bookings'),
+    apiRequest<Job[]>('/api/jobs'),
+    apiRequest<Invoice[]>('/api/invoices'),
+    apiRequest<Payment[]>('/api/payments'),
+    apiRequest<FuelLog[]>('/api/fuel-logs'),
+    apiRequest<MaintenanceRecord[]>('/api/maintenance'),
+    apiRequest<SparePart[]>('/api/spare-parts'),
+    apiRequest<ToolRental[]>('/api/tools/rentals'),
+  ]);
+
+  const completedJobs = jobs.filter((j) => j.farmer_confirmed);
+  const countStatus = (status: string) => equipment.filter((e) => (e.effective_status ?? e.status) === status).length;
+  const unpaid = invoices.filter((i) => Number(i.outstanding_paise) > 0);
+  const lowStock = parts.filter((p) => p.is_low_stock);
+
+  const now = new Date();
+  const months = [5, 4, 3, 2, 1, 0].map((ago) => new Date(now.getFullYear(), now.getMonth() - ago, 1));
+  const inMonth = (date: string, month: Date) => {
+    const d = new Date(date);
+    return d.getFullYear() === month.getFullYear() && d.getMonth() === month.getMonth();
+  };
+
+  return {
+    farmer_count: farmers.length,
+    equipment_count: equipment.length,
+    active_booking_count: bookings.filter((b) => ['requested', 'confirmed', 'in_progress'].includes(b.status)).length,
+    completed_job_count: completedJobs.length,
+    available_equipment_count: countStatus('available'),
+    rented_equipment_count: countStatus('rented'),
+    maintenance_equipment_count: countStatus('maintenance'),
+    retired_equipment_count: countStatus('retired'),
+    fuel_expense_paise: sumPaise(fuel, (f) => f.cost_paise),
+    fuel_litres_total: String(fuel.reduce((total, f) => total + Number(f.litres), 0)),
+    maintenance_cost_paise: sumPaise(maintenance, (m) => m.cost_paise),
+    maintenance_alert_count: bookings.filter((b) => b.needs_rescheduling).length,
+    low_stock_alert_count: lowStock.length,
+    overdue_tool_count: rentals.filter((r) => r.is_overdue).length,
+    bookings: (['requested', 'confirmed', 'in_progress', 'completed', 'cancelled'] as const).map((status) => ({
+      status,
+      count: bookings.filter((b) => b.status === status).length,
+    })),
+    billing: {
+      billed_paise: sumPaise(invoices, (i) => i.total_paise),
+      collected_paise: sumPaise(invoices, (i) => i.paid_paise),
+      outstanding_paise: sumPaise(invoices, (i) => i.outstanding_paise),
+    },
+    equipment_utilization: equipment
+      .filter((e) => !e.is_small_tool)
+      .map((e) => {
+        const done = completedJobs.filter((j) => j.equipment_id === e.id);
+        return {
+          id: e.id,
+          name: e.name,
+          category: e.category,
+          status: e.status,
+          engine_hours: e.engine_hours,
+          jobs_completed: done.length,
+          hours_worked: String(done.reduce((total, j) => total + Number(j.billable_hours), 0)),
+          revenue_paise: sumPaise(done, (j) => j.invoice_total_paise),
+          fuel_cost_paise: e.total_fuel_cost_paise ?? '0',
+        };
+      }),
+    monthly_revenue: months.map((month) => ({
+      label: month.toLocaleDateString('en-IN', { month: 'short', year: '2-digit' }),
+      billed_paise: sumPaise(invoices.filter((i) => inMonth(i.created_at, month)), (i) => i.total_paise),
+      collected_paise: sumPaise(payments.filter((p) => inMonth(p.created_at, month)), (p) => p.amount_paise),
+      fuel_paise: sumPaise(fuel.filter((f) => inMonth(f.filled_at, month)), (f) => f.cost_paise),
+      maintenance_paise: sumPaise(maintenance.filter((m) => inMonth(m.recorded_at, month)), (m) => m.cost_paise),
+    })),
+    village_dues: [...new Set(unpaid.map((i) => i.farmer_village ?? '—'))]
+      .map((village) => ({
+        village,
+        outstanding_paise: sumPaise(unpaid.filter((i) => (i.farmer_village ?? '—') === village), (i) => i.outstanding_paise),
+      }))
+      .sort((a, b) => Number(b.outstanding_paise) - Number(a.outstanding_paise))
+      .slice(0, 8),
+    low_stock_parts: lowStock,
+    service_due_equipment: equipment.filter(
+      (e) => e.service_due_hours && Number(e.engine_hours) >= Number(e.service_due_hours),
+    ),
+  };
 }
 
 export async function apiRequestWithMeta<T>(
@@ -404,7 +651,6 @@ export async function apiRequestWithMeta<T>(
 ): Promise<{ data: T; totalCount: number | null }> {
   const method = opts.method || 'GET';
   const [pathname, query = ''] = path.split('?');
-  const qs = query ? `?${query}` : '';
 
   // Auth login: map { email, password } -> { username, password }
   if (pathname === '/api/auth/login' && method === 'POST') {
@@ -437,29 +683,58 @@ export async function apiRequestWithMeta<T>(
 
   // Dashboard analytics overview
   if (pathname === '/api/analytics/overview') {
-    const env = await rawFetch<Row>('/api/dashboard/stats');
-    return { data: mapDashboardToOverview(env.data || {}) as T, totalCount: null };
+    return { data: (await loadOverview()) as T, totalCount: null };
   }
 
   // Plain lists: fetch rows and map each one to its UI shape
   const list = method === 'GET' ? LIST_ROUTES[pathname] : undefined;
   if (list) {
-    const env = await rawFetch<Row[]>(`${list.path}${qs}`);
+    // backend1 returns 20 rows unless told otherwise
+    const params = new URLSearchParams(query);
+    if (!params.has('limit')) params.set('limit', '500');
+    const filters = UI_FILTERS.flatMap((key): Array<[string, string]> => {
+      const value = params.get(key);
+      params.delete(key);
+      return value ? [[key, value]] : [];
+    });
+    const search = list.localSearch ? params.get('search') ?? '' : '';
+    const env = await rawFetch<Row[]>(`${list.path}${list.path.includes('?') ? '&' : '?'}${params}`);
     const items = (Array.isArray(env.data) ? env.data : []).map(list.map);
-    return { data: items as T, totalCount: env.meta?.total ?? items.length };
+    if (!filters.length && !search) return { data: items as T, totalCount: env.meta?.total ?? items.length };
+    const matching = filterRows(items, filters, search);
+    return { data: matching as T, totalCount: matching.length };
   }
 
-  // Same data under a different backend1 path
-  const renamed = RENAMED_ROUTES[pathname];
-  if (renamed) {
-    const env = await rawFetch<Row[]>(`${renamed}${qs}`, opts);
-    const rows = Array.isArray(env.data) ? env.data : null;
-    return { data: (rows ?? []) as T, totalCount: rows?.length ?? null };
+  // Small tools are equipment; an open rental tells who has one
+  if (pathname === '/api/tools' && method === 'GET') {
+    const [tools, rentals] = await Promise.all([
+      rawFetch<Row[]>('/api/equipment?isSmallTool=true&limit=500'),
+      rawFetch<Row[]>('/api/tool-rentals'),
+    ]);
+    const open = new Map(
+      (rentals.data ?? []).filter((r) => !r.actual_return_date).map((r) => [r.equipment_id, r]),
+    );
+    const items = (tools.data ?? []).map((tool) => mapTool(tool, open.get(tool.id)));
+    return { data: items as T, totalCount: items.length };
   }
 
-  // Maintenance alerts
-  if (pathname === '/api/alerts/maintenance') {
-    return { data: [] as unknown as T, totalCount: 0 };
+  // Writes under a different backend1 path
+  const prefix = method === 'GET' ? undefined : WRITE_PREFIXES.find(([from]) => `${pathname}/`.startsWith(`${from}/`));
+  if (prefix) {
+    const env = await rawFetch<T>(pathname.replace(prefix[0], prefix[1]), opts);
+    return { data: env.data as T, totalCount: null };
+  }
+
+  // Which machines used which spare parts
+  if (pathname === '/api/spare-parts/usage') {
+    const env = await rawFetch<Row[]>('/api/inventory/usage');
+    return { data: (env.data ?? []) as T, totalCount: env.data?.length ?? 0 };
+  }
+
+  // One invoice with its payments
+  if (/^\/api\/invoices\/[^/]+$/.test(pathname) && method === 'GET') {
+    const env = await rawFetch<Row>(pathname);
+    return { data: mapInvoice(env.data || {}) as T, totalCount: null };
   }
 
   // Create user
@@ -503,76 +778,6 @@ export async function apiRequestWithMeta<T>(
     return { data: mapUser(env.data || {}) as T, totalCount: null };
   }
 
-  // Helper: resolve village name -> villageId (or create if missing)
-  const resolveVillageId = async (villageNameRaw?: unknown, districtRaw?: unknown): Promise<string | undefined> => {
-    const vEnv = await rawFetch<Array<{ id: string; name: string }>>('/api/farmers/villages');
-    const villages = Array.isArray(vEnv.data) ? vEnv.data : [];
-    const villageName = typeof villageNameRaw === 'string' ? villageNameRaw.trim() : '';
-    if (!villageName) {
-      return villages[0]?.id;
-    }
-    const existing = villages.find((v) => v.name.toLowerCase() === villageName.toLowerCase());
-    if (existing) return existing.id;
-    const rawDistrict = typeof districtRaw === 'string' ? districtRaw.trim() : '';
-    const district = rawDistrict.length >= 2 ? rawDistrict : 'Indore';
-    const created = await rawFetch<{ id: string }>('/api/farmers/villages', {
-      method: 'POST',
-      body: {
-        name: villageName.length >= 2 ? villageName : `${villageName} Village`,
-        district,
-        state: 'Madhya Pradesh',
-        bighaToAcreFactor: 0.62,
-        defaultTravelMins: 20,
-      },
-    });
-    return created.data?.id;
-  };
-
-  // Helper: resolve equipment category name -> categoryId
-  const resolveCategoryId = async (categoryNameRaw?: unknown, smallToolOnly = false): Promise<string | undefined> => {
-    const cEnv = await rawFetch<Array<{ id: string; name: string; code?: string; isSmallTool?: boolean; is_small_tool?: boolean }>>(
-      '/api/equipment/categories',
-    );
-    const categories = Array.isArray(cEnv.data) ? cEnv.data : [];
-    if (smallToolOnly) {
-      const toolCat = categories.find((c) => Boolean(c.isSmallTool ?? c.is_small_tool));
-      if (toolCat) return toolCat.id;
-    }
-    const catName = typeof categoryNameRaw === 'string' ? categoryNameRaw.trim().toLowerCase() : '';
-    if (catName) {
-      const match = categories.find(
-        (c) =>
-          c.name.toLowerCase() === catName ||
-          (c.code && c.code.toLowerCase() === catName) ||
-          c.name.toLowerCase().includes(catName),
-      );
-      if (match) return match.id;
-    }
-    return categories[0]?.id;
-  };
-
-  const normalizeCropType = (raw?: unknown): 'SOYBEAN' | 'WHEAT' | 'OTHERS' => {
-    const s = String(raw ?? '').trim().toUpperCase();
-    if (s.includes('SOY')) return 'SOYBEAN';
-    if (s.includes('WHEAT')) return 'WHEAT';
-    return 'OTHERS';
-  };
-
-  const normalizeEquipmentStatus = (raw?: unknown): string => {
-    const s = String(raw ?? '').trim().toUpperCase();
-    if (s === 'MAINTENANCE' || s === 'UNDER_MAINTENANCE') return 'UNDER_MAINTENANCE';
-    if (s === 'RETIRED' || s === 'OUT_OF_SERVICE') return 'OUT_OF_SERVICE';
-    if (s === 'RENTED' || s === 'IN_USE') return 'IN_USE';
-    if (s === 'RESERVED') return 'RESERVED';
-    return 'AVAILABLE';
-  };
-
-  const cleanMobile = (raw: unknown): string => {
-    const digits = String(raw ?? '').replace(/\D/g, '');
-    if (digits.length > 10 && digits.startsWith('91')) return digits.slice(-10);
-    return digits.slice(0, 15) || String(raw ?? '').trim();
-  };
-
   // Create or update farmer (map { name, phone, village, district, notes } -> backend1 schema + resolve villageId)
   if ((pathname === '/api/farmers' && method === 'POST') || (/^\/api\/farmers\/[^/]+$/.test(pathname) && method === 'PATCH')) {
     const body = (opts.body || {}) as Row;
@@ -588,159 +793,34 @@ export async function apiRequestWithMeta<T>(
     }
     if (body.villageId) {
       payload.villageId = String(body.villageId);
-    } else if (typeof body.village === 'string' || method === 'POST') {
-      const resolvedVillageId = await resolveVillageId(body.village, body.district);
-      if (resolvedVillageId) payload.villageId = resolvedVillageId;
+    } else if (typeof body.village === 'string' && body.village.trim()) {
+      payload.villageId = await findOrCreateVillage(body.village, String(body.district ?? ''));
     }
     const env = await rawFetch<Row>(pathname, { method, body: payload });
     return { data: mapFarmer(env.data || {}) as T, totalCount: null };
   }
 
   // Create or update field
-  if ((pathname === '/api/fields' && method === 'POST') || (/^\/api\/fields\/[^/]+$/.test(pathname) && method === 'PATCH')) {
-    const body = (opts.body || {}) as Row;
-    const payload: Row = {};
-    if (method === 'POST' && (body.farmerId || body.farmer_id)) {
-      payload.farmerId = String(body.farmerId ?? body.farmer_id);
-    }
-    if (body.name !== undefined && body.name !== null && String(body.name).trim()) {
-      payload.name = String(body.name).trim();
-    } else if (method === 'POST') {
-      payload.name = 'Main Field';
-    }
-    if (body.areaValue !== undefined || body.area_acres !== undefined) {
-      payload.areaValue = Number(body.areaValue ?? body.area_acres);
-      payload.areaUnit = String(body.areaUnit ?? 'ACRE').toUpperCase();
-    }
-    if (body.cropType !== undefined || body.crop !== undefined) {
-      payload.cropType = normalizeCropType(body.cropType ?? body.crop);
-    }
-    if (body.villageId) {
-      payload.villageId = String(body.villageId);
-    } else if (typeof body.village === 'string' || method === 'POST') {
-      const resolvedVillageId = await resolveVillageId(body.village, body.district);
-      if (resolvedVillageId) payload.villageId = resolvedVillageId;
-    }
-    const env = await rawFetch<Row>(pathname, { method, body: payload });
-    return { data: mapField(env.data || {}) as T, totalCount: null };
-  }
-
-  // Create or update equipment
-  if ((pathname === '/api/equipment' && method === 'POST') || (/^\/api\/equipment\/[^/]+$/.test(pathname) && method === 'PATCH')) {
-    const body = (opts.body || {}) as Row;
-    const payload: Row = {};
-    if (body.name !== undefined) payload.name = String(body.name).trim();
-    if (body.categoryId) {
-      payload.categoryId = String(body.categoryId);
-    } else if (typeof body.category === 'string' || method === 'POST') {
-      const resolvedCategoryId = await resolveCategoryId(body.category, false);
-      if (resolvedCategoryId) payload.categoryId = resolvedCategoryId;
-    }
-    if (body.registrationNumber !== undefined || body.registration_number !== undefined) {
-      const v = body.registrationNumber ?? body.registration_number;
-      payload.registrationNumber = v ? String(v).trim() : null;
-    }
-    if (body.hourMeterReading !== undefined || body.engine_hours !== undefined) {
-      payload.hourMeterReading = Number(body.hourMeterReading ?? body.engine_hours ?? 0);
-    }
-    if (body.nextServiceDueHours !== undefined || body.service_due_hours !== undefined) {
-      const v = body.nextServiceDueHours ?? body.service_due_hours;
-      payload.nextServiceDueHours = v !== null && v !== '' ? Number(v) : null;
-    }
-    if (body.status !== undefined) {
-      payload.status = normalizeEquipmentStatus(body.status);
-    }
-    const env = await rawFetch<Row>(pathname, { method, body: payload });
-    return { data: mapEquipment(env.data || {}) as T, totalCount: null };
-  }
-
-  // Create or update operator
-  if ((pathname === '/api/operators' && method === 'POST') || (/^\/api\/operators\/[^/]+$/.test(pathname) && method === 'PATCH')) {
-    const body = (opts.body || {}) as Row;
-    const payload: Row = {};
-    if (body.fullName !== undefined || body.name !== undefined) {
-      payload.fullName = String(body.fullName ?? body.name ?? '').trim();
-    }
-    if (body.mobileNumber !== undefined || body.phone !== undefined) {
-      payload.mobileNumber = cleanMobile(body.mobileNumber ?? body.phone);
-    }
-    if (body.active !== undefined || body.isAvailable !== undefined) {
-      const active = Boolean(body.isAvailable ?? body.active);
-      payload.isAvailable = active;
-      payload.employmentStatus = active ? 'ACTIVE' : 'INACTIVE';
-    }
-    const env = await rawFetch<Row>(pathname, { method, body: payload });
-    return { data: mapOperator(env.data || {}) as T, totalCount: null };
-  }
-
-  // Create or update small tool (backed by equipment in small-tool category)
-  if ((pathname === '/api/tools' && method === 'POST') || (/^\/api\/tools\/[^/]+$/.test(pathname) && method === 'PATCH')) {
-    const body = (opts.body || {}) as Row;
-    const isCreate = pathname === '/api/tools' && method === 'POST';
-    const targetPath = isCreate ? '/api/equipment' : `/api/equipment/${pathname.split('/').pop()}`;
-    const payload: Row = {};
-    if (body.name !== undefined) payload.name = String(body.name).trim();
-    if (body.description !== undefined) payload.notes = body.description ? String(body.description).trim() : null;
-    if (isCreate) {
-      const resolvedCategoryId = await resolveCategoryId(undefined, true);
-      if (resolvedCategoryId) payload.categoryId = resolvedCategoryId;
-    }
-    const env = await rawFetch<Row>(targetPath, { method, body: payload });
+  if (/^\/api\/fields(\/[^/]+)?$/.test(pathname) && (method === 'POST' || method === 'PATCH')) {
+    const { village, ...body } = (opts.body || {}) as Row;
+    const villageId = await findOrCreateVillage(String(village));
+    const env = await rawFetch<T>(pathname, { method, body: { ...body, villageId } });
     return { data: env.data as T, totalCount: null };
-  }
-
-  // Small tool checkout
-  if (pathname === '/api/tools/checkout' && method === 'POST') {
-    const body = (opts.body || {}) as Row;
-    const payload: Row = {
-      equipmentId: String(body.equipmentId ?? body.tool_id ?? ''),
-      farmerId: String(body.farmerId ?? body.farmer_id ?? ''),
-      expectedReturnDate: String(body.expectedReturnDate ?? body.due_at ?? ''),
-      depositAmountOverride:
-        body.depositAmountOverride !== undefined
-          ? Number(body.depositAmountOverride)
-          : body.deposit_paise !== undefined
-            ? Number(body.deposit_paise) / 100
-            : undefined,
-      checkoutRemarks: body.checkoutRemarks ?? body.condition_out ?? null,
-    };
-    const env = await rawFetch<Row>('/api/tool-rentals/checkout', { method: 'POST', body: payload });
-    return { data: env.data as T, totalCount: null };
-  }
-
-  // Create payment (supports both backend1 camelCase and legacy snake_case payloads)
-  if (pathname === '/api/payments' && method === 'POST') {
-    const body = (opts.body || {}) as Row;
-    const rawMethod = String(body.paymentMethod ?? body.method ?? 'UPI').trim().toUpperCase();
-    const paymentMethod = rawMethod === 'CREDIT_ADJUSTMENT' ? 'ADJUSTMENT' : rawMethod;
-    const invoiceId = body.invoiceId ?? body.invoice_id ?? null;
-    let farmerId = String(body.farmerId ?? body.farmer_id ?? '').trim();
-    if (!farmerId && invoiceId) {
-      const invEnv = await rawFetch<Row>(`/api/invoices/${invoiceId}`);
-      const inv = invEnv.data || {};
-      const farmer = (inv.farmer || {}) as Row;
-      farmerId = String(farmer.id ?? inv.farmerId ?? inv.farmer_id ?? '');
-    }
-    const amountPaid =
-      body.amountPaid !== undefined
-        ? Number(body.amountPaid)
-        : Number(body.amount_paise ?? 0) / 100;
-    const payload: Row = {
-      farmerId,
-      invoiceId: invoiceId ? String(invoiceId) : null,
-      amountPaid,
-      paymentMethod,
-      transactionRef: body.transactionRef ?? body.reference ?? null,
-    };
-    const env = await rawFetch<Row>('/api/payments', { method: 'POST', body: payload });
-    return { data: mapPayment(env.data || {}) as T, totalCount: null };
   }
 
   // Farmer detail
   if (/^\/api\/farmers\/[^/]+$/.test(pathname) && method === 'GET') {
-    const env = await rawFetch<Row>(pathname);
+    const id = pathname.split('/').pop();
+    const [env, bookings, invoices] = await Promise.all([
+      rawFetch<Row>(pathname),
+      rawFetch<Row[]>(`/api/bookings?farmerId=${id}&limit=500`),
+      rawFetch<Row[]>(`/api/invoices?farmerId=${id}`),
+    ]);
     const f = env.data || {};
     const mapped = mapFarmer(f);
+    const invoiceRows = (invoices.data ?? []).map(mapInvoice);
+    const sum = (key: 'total_paise' | 'paid_paise') =>
+      String(invoiceRows.reduce((total, inv) => total + Number(inv[key]), 0));
     const fields = (Array.isArray(f.fields) ? f.fields : []).map((x) =>
       mapField(x as Row)
     );
@@ -749,46 +829,44 @@ export async function apiRequestWithMeta<T>(
         ...mapped,
         summary: {
           field_count: fields.length,
-          booking_count: mapped.booking_count,
-          total_billed_paise: mapped.total_billed_paise,
-          total_paid_paise: mapped.total_paid_paise,
+          booking_count: bookings.data?.length ?? 0,
+          total_billed_paise: sum('total_paise'),
+          total_paid_paise: sum('paid_paise'),
           outstanding_paise: mapped.outstanding_paise,
         },
         fields,
-        bookings: [],
-        invoices: [],
+        bookings: (bookings.data ?? []).map(mapBooking),
+        invoices: invoiceRows,
         tool_rentals: [],
       } as T,
       totalCount: null,
     };
   }
 
-  // Booking status update
-  if (/^\/api\/bookings\/[^/]+$/.test(pathname) && method === 'PATCH') {
-    const body = (opts.body || {}) as Row;
-    const patched: Row = { ...body };
-    if (typeof patched.status === 'string') {
-      patched.status = patched.status.toUpperCase();
-    }
-    const env = await rawFetch<Row>(pathname, { method: 'PATCH', body: patched });
-    return { data: mapBooking(env.data || {}) as T, totalCount: null };
-  }
-
-  // Not provided by backend1 yet
+  // Fuel totals per machine
   if (pathname === '/api/fuel-logs/summary') {
+    const env = await rawFetch<{ grandTotalCost: number; grandTotalLiters: number; byEquipment: Row[] }>('/api/fuel/report');
+    const machines = env.data?.byEquipment ?? [];
     return {
       data: {
-        totals: { total_litres: '0', total_cost_paise: '0', log_count: 0 },
-        by_equipment: [],
+        totals: {
+          total_litres: String(env.data?.grandTotalLiters ?? 0),
+          total_cost_paise: rupeesToPaise(env.data?.grandTotalCost),
+          log_count: machines.reduce((total, m) => total + Number(m.refillCount), 0),
+        },
+        by_equipment: machines.map((m) => ({
+          equipment_id: m.equipmentId,
+          equipment_name: String(m.equipmentName),
+          total_litres: String(m.totalLiters),
+          total_cost_paise: rupeesToPaise(m.totalCost),
+          log_count: Number(m.refillCount),
+        })),
       } as T,
       totalCount: null,
     };
   }
-  if (pathname === '/api/spare-parts/usage') {
-    return { data: [] as unknown as T, totalCount: 0 };
-  }
 
-  // Jobs / schedules / maintenance passthrough (unwrap backend1 envelope)
+  // Everything else has the same path in backend1
   const env = await rawFetch<T>(path, opts);
   const unwrapped = env.data !== undefined ? env.data : (env as unknown as T);
   return {

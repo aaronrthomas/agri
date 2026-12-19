@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import { Plus, Phone, Pencil, Trash2, Calendar, Loader2 } from 'lucide-react';
-import { apiRequest, ApiError } from '@/lib/api';
+import { apiRequest, ApiError, cleanMobile } from '@/lib/api';
 import { formatDateTime } from '@/lib/format';
 import { useAuth } from '@/context/AuthContext';
 import { useToast } from '@/context/ToastContext';
@@ -75,7 +75,8 @@ export default function OperatorsPage() {
     setSchedOpen(true);
     setSchedLoading(true);
     try {
-      setSchedules(await apiRequest<Booking[]>(`/api/schedules?operator_id=${op.id}`));
+      const bookings = await apiRequest<Booking[]>(`/api/bookings?operator_id=${op.id}`);
+      setSchedules(bookings.filter((bk) => ['confirmed', 'in_progress'].includes(bk.status)));
     } catch (err) {
       toast.error(err instanceof ApiError ? err.message : 'Failed to load schedule');
       setSchedOpen(false);
@@ -86,19 +87,19 @@ export default function OperatorsPage() {
 
   const onSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    const body = {
+      fullName: form.name.trim(),
+      mobileNumber: cleanMobile(form.phone),
+      employmentStatus: form.active ? 'ACTIVE' : 'INACTIVE',
+      isAvailable: form.active,
+    };
     setSaving(true);
     try {
       if (editing) {
-        await apiRequest(`/api/operators/${editing.id}`, {
-          method: 'PATCH',
-          body: { name: form.name.trim(), phone: form.phone.trim() || null, active: form.active },
-        });
+        await apiRequest(`/api/operators/${editing.id}`, { method: 'PATCH', body });
         toast.success('Operator updated');
       } else {
-        await apiRequest('/api/operators', {
-          method: 'POST',
-          body: { name: form.name.trim(), phone: form.phone.trim() || null, active: form.active },
-        });
+        await apiRequest('/api/operators', { method: 'POST', body });
         toast.success('Operator added');
       }
       setFormOpen(false);
@@ -230,8 +231,12 @@ export default function OperatorsPage() {
               placeholder="Ramesh Yadav"
             />
           </InputField>
-          <InputField label="Phone Number">
+          <InputField label="Phone Number" required>
             <input
+              required
+              type="tel"
+              minLength={10}
+              maxLength={20}
               value={form.phone}
               onChange={(e) => setForm({ ...form, phone: e.target.value })}
               className={inputCls}
@@ -276,7 +281,7 @@ export default function OperatorsPage() {
               <div key={bk.id} className="rounded-xl border border-slate-200 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-sm">
                 <div>
                   <p className="font-semibold text-slate-900">
-                    #{bk.id} · {bk.equipment_name}
+                    {bk.code} · {bk.equipment_name}
                   </p>
                   <p className="text-xs text-slate-500 mt-0.5">
                     {bk.farmer_name} ({bk.farmer_village}) · {formatDateTime(bk.start_at)} → {formatDateTime(bk.end_at)}

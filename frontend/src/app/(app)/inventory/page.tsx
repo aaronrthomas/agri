@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Plus, Search, Pencil, Trash2, AlertTriangle, MinusCircle, Loader2 } from 'lucide-react';
 import { apiRequest, ApiError } from '@/lib/api';
-import { formatDateTime, formatINR, paiseToRupees, rupeesToPaise } from '@/lib/format';
+import { formatDateTime, formatINR, paiseToRupees } from '@/lib/format';
 import { useAuth } from '@/context/AuthContext';
 import { useToast } from '@/context/ToastContext';
 import type { Equipment, SparePart, SparePartUsage } from '@/types';
@@ -49,7 +49,7 @@ export default function InventoryPage() {
     try {
       const qs = new URLSearchParams();
       if (search.trim()) qs.set('search', search.trim());
-      if (lowStockOnly) qs.set('low_stock', 'true');
+      if (lowStockOnly) qs.set('lowStockOnly', 'true');
       const [sp, us, eq] = await Promise.all([
         apiRequest<SparePart[]>(`/api/spare-parts?${qs.toString()}`),
         apiRequest<SparePartUsage[]>('/api/spare-parts/usage'),
@@ -77,10 +77,10 @@ export default function InventoryPage() {
       const payload = {
         name: form.name.trim(),
         category: form.category.trim() || null,
-        quantity: Number(form.quantity),
-        reorder_level: Number(form.reorder_level),
+        currentStock: Number(form.quantity),
+        minStockLevel: Number(form.reorder_level),
         unit: form.unit.trim() || 'pcs',
-        unit_cost_paise: rupeesToPaise(form.unit_cost_rupees || 0),
+        unitCost: Number(form.unit_cost_rupees || 0),
       };
       if (editing) {
         await apiRequest(`/api/spare-parts/${editing.id}`, { method: 'PATCH', body: payload });
@@ -103,15 +103,15 @@ export default function InventoryPage() {
     if (!useTarget) return;
     setSaving(true);
     try {
-      const res = await apiRequest<{ remaining_quantity: number }>(`/api/spare-parts/${useTarget.id}/usage`, {
+      const res = await apiRequest<{ remainingStock: number }>(`/api/spare-parts/${useTarget.id}/usage`, {
         method: 'POST',
         body: {
-          quantity_used: Number(useForm.quantity_used),
-          equipment_id: useForm.equipment_id ? Number(useForm.equipment_id) : null,
-          notes: useForm.notes.trim() || null,
+          quantityUsed: Number(useForm.quantity_used),
+          equipmentId: useForm.equipment_id,
+          remarks: useForm.notes.trim() || null,
         },
       });
-      toast.success(`Usage recorded! Remaining stock: ${res.remaining_quantity}`);
+      toast.success(`Usage recorded! Remaining stock: ${res.remainingStock}`);
       setUseTarget(null);
       load();
     } catch (err) {
@@ -380,9 +380,9 @@ export default function InventoryPage() {
               className={inputCls}
             />
           </InputField>
-          <InputField label="Equipment (optional)">
-            <select value={useForm.equipment_id} onChange={(e) => setUseForm({ ...useForm, equipment_id: e.target.value })} className={inputCls}>
-              <option value="">General maintenance</option>
+          <InputField label="Equipment" required>
+            <select required value={useForm.equipment_id} onChange={(e) => setUseForm({ ...useForm, equipment_id: e.target.value })} className={inputCls}>
+              <option value="">Select equipment</option>
               {equipment.map((eq) => (
                 <option key={eq.id} value={eq.id}>{eq.name}</option>
               ))}

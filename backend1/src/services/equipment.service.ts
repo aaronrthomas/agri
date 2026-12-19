@@ -4,7 +4,19 @@ import { generateDocumentCode } from '../utils/codeGenerator';
 import { NotFoundError } from '../utils/errors';
 import { parsePagination, toNum } from '../utils/response';
 import { auditService } from './audit.service';
+import { deleteRecord } from './deleteRecord';
 import { settingsService } from './settings.service';
+
+// Standard rate of a category (alias c). All small tools share one rate.
+const CATEGORY_RATE_JOIN = `
+  LEFT JOIN LATERAL (
+    SELECT rs.id AS service_id, rc.billing_unit, rc.rate_amount, rc.deposit_amount
+    FROM rental_services rs
+    JOIN rate_cards rc ON rc.rental_service_id = rs.id AND rc.farmer_group_id IS NULL AND rc.is_active
+      AND rc.effective_from <= NOW() AND (rc.effective_to IS NULL OR rc.effective_to >= NOW())
+    WHERE rs.is_active AND (rs.equipment_category_id = c.id OR (c.is_small_tool AND rs.code = 'SMALL_TOOLS'))
+    ORDER BY rs.equipment_category_id = c.id DESC, rc.effective_from DESC LIMIT 1
+  ) rate ON true`;
 
 export const equipmentService = {
   async listCategories() {
@@ -12,8 +24,11 @@ export const equipmentService = {
       `SELECT c.id, c.code, c.name, c.description, c.is_small_tool AS "isSmallTool",
               c.requires_hour_meter AS "requiresHourMeter",
               c.default_service_interval_hrs AS "defaultServiceIntervalHrs",
-              (SELECT COUNT(*)::int FROM equipment e WHERE e.category_id = c.id AND e.is_active = true) AS "equipmentCount"
-       FROM equipment_categories c ORDER BY c.name ASC`,
+              (SELECT COUNT(*)::int FROM equipment e WHERE e.category_id = c.id AND e.is_active = true) AS "equipmentCount",
+              rate.service_id AS "rentalServiceId", rate.billing_unit AS "billingUnit",
+              rate.rate_amount AS "rateAmount", rate.deposit_amount AS "depositAmount"
+       FROM equipment_categories c ${CATEGORY_RATE_JOIN}
+       ORDER BY c.name ASC`,
     );
     return res.rows;
   },
@@ -53,13 +68,19 @@ export const equipmentService = {
               e.hour_meter_reading AS "hourMeterReading", e.service_interval_hrs AS "serviceIntervalHrs",
               e.last_service_date AS "lastServiceDate", e.next_service_due_hours AS "nextServiceDueHours",
               e.default_deposit_amt AS "defaultDepositAmt", e.notes,
+              rate.service_id AS "rentalServiceId", rate.billing_unit AS "billingUnit", rate.rate_amount AS "rateAmount",
+              (SELECT COUNT(*)::int FROM jobs j WHERE j.equipment_id = e.id AND j.status = 'COMPLETED') AS "completedJobs",
+              (SELECT COALESCE(SUM(fr.total_cost), 0) FROM fuel_records fr WHERE fr.equipment_id = e.id) AS "fuelCost",
+              (SELECT f.full_name FROM jobs j JOIN bookings b ON b.id = j.booking_id JOIN farmers f ON f.id = b.farmer_id
+               WHERE j.equipment_id = e.id AND j.status = 'IN_PROGRESS' LIMIT 1) AS "currentFarmerName",
               json_build_object('id', c.id, 'code', c.code, 'name', c.name, 'isSmallTool', c.is_small_tool) AS category,
               CASE WHEN v.id IS NOT NULL THEN json_build_object('id', v.id, 'name', v.name, 'district', v.district) ELSE NULL END AS "currentVillage"
        FROM equipment e
        JOIN equipment_categories c ON c.id = e.category_id
        LEFT JOIN villages v ON v.id = e.current_village_id
+       ${CATEGORY_RATE_JOIN}
        ${where}
-       ORDER BY c.name ASC, e.equipment_code ASC
+       ORDER BY c.is_small_tool, c.name ASC, e.equipment_code ASC
        LIMIT $${values.length - 1} OFFSET $${values.length}`,
       values,
     );
@@ -152,14 +173,16 @@ export const equipmentService = {
            next_service_due_hours = COALESCE($9, next_service_due_hours),
            notes = COALESCE($10, notes),
            is_active = COALESCE($11, is_active),
+           registration_number = NULLIF(COALESCE($12, registration_number), ''),
            updated_at = NOW()
-       WHERE id = $12
+       WHERE id = $13
        RETURNING id, equipment_code AS "equipmentCode", name, status, condition, hour_meter_reading AS "hourMeterReading"`,
       [
         data.name ?? null, data.condition ?? null, data.status ?? null, data.currentLocation ?? null,
         data.currentVillageId ?? null, data.hourMeterReading ?? null, data.serviceIntervalHrs ?? null,
         data.lastServiceDate ? new Date(data.lastServiceDate) : null,
-        data.nextServiceDueHours ?? null, data.notes ?? null, data.isActive ?? null, id,
+        data.nextServiceDueHours ?? null, data.notes ?? null, data.isActive ?? null,
+        data.registrationNumber ?? null, id,
       ],
     );
 
@@ -172,6 +195,20 @@ export const equipmentService = {
       newValues: { status: updated?.status, condition: updated?.condition },
     });
     return updated;
+  },
+
+  async deleteEquipment(id: string, actorId: string) {
+    return deleteRecord(id, actorId, {
+      table: 'equipment', entityType: 'EQUIPMENT', label: 'Equipment', nameColumn: 'name',
+      links: [
+        ['bookings', 'requested_equipment_id', 'booking(s)'],
+        ['jobs', 'equipment_id', 'job(s)'],
+        ['tool_rentals', 'equipment_id', 'tool rental(s)'],
+        ['fuel_records', 'equipment_id', 'fuel record(s)'],
+        ['maintenance_records', 'equipment_id', 'maintenance record(s)'],
+        ['subsidy_claims', 'equipment_id', 'subsidy claim(s)'],
+      ],
+    });
   },
 
   async getEquipmentHistory(id: string) {

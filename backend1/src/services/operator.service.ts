@@ -4,6 +4,7 @@ import { generateDocumentCode } from '../utils/codeGenerator';
 import { BadRequestError, NotFoundError } from '../utils/errors';
 import { roundMoney, toNum } from '../utils/response';
 import { auditService } from './audit.service';
+import { deleteRecord } from './deleteRecord';
 
 export function calculateOperatorJobWage(params: {
   wageType: WageType;
@@ -40,7 +41,9 @@ export const operatorService = {
               o.base_salary AS "baseSalary", o.hourly_wage AS "hourlyWage", o.daily_wage AS "dailyWage",
               o.is_available AS "isAvailable", o.joining_date AS "joiningDate",
               CASE WHEN e.id IS NOT NULL THEN json_build_object('id', e.id, 'equipmentCode', e.equipment_code, 'name', e.name, 'status', e.status) ELSE NULL END AS "defaultEquipment",
-              (SELECT COUNT(*)::int FROM jobs j WHERE j.operator_id = o.id) AS "jobsCount"
+              (SELECT COUNT(*)::int FROM jobs j WHERE j.operator_id = o.id) AS "jobsCount",
+              (SELECT COUNT(*)::int FROM jobs j WHERE j.operator_id = o.id AND j.status IN ('ASSIGNED', 'IN_PROGRESS')) AS "activeJobsCount",
+              (SELECT COUNT(*)::int FROM jobs j WHERE j.operator_id = o.id AND j.status = 'COMPLETED') AS "completedJobsCount"
        FROM operators o
        LEFT JOIN equipment e ON e.id = o.default_equipment_id
        ${where}
@@ -120,6 +123,18 @@ export const operatorService = {
       newValues: { employmentStatus: updated?.employmentStatus, isAvailable: updated?.isAvailable },
     });
     return updated;
+  },
+
+  async deleteOperator(id: string, actorId: string) {
+    return deleteRecord(id, actorId, {
+      table: 'operators', entityType: 'OPERATOR', label: 'Operator', nameColumn: 'full_name',
+      links: [
+        ['bookings', 'preferred_operator_id', 'booking(s)'],
+        ['jobs', 'operator_id', 'job(s)'],
+        ['fuel_records', 'operator_id', 'fuel record(s)'],
+        ['operator_payments', 'operator_id', 'payment(s)'],
+      ],
+    });
   },
 
   async getOperatorJobHistory(id: string) {

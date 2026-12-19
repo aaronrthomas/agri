@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Plus, Search, Pencil, Trash2, MapPin, Loader2 } from 'lucide-react';
 import { apiRequest, ApiError } from '@/lib/api';
+import { labelize } from '@/lib/format';
 import { useAuth } from '@/context/AuthContext';
 import { useToast } from '@/context/ToastContext';
 import type { Farmer, Field } from '@/types';
@@ -19,6 +20,8 @@ import {
   btnPrimary,
   btnSecondary,
 } from '@/components/ui';
+
+const CROPS = ['soybean', 'wheat', 'others'];
 
 export default function FieldsPage() {
   const { isManager } = useAuth();
@@ -64,7 +67,8 @@ export default function FieldsPage() {
 
   const openCreate = () => {
     setEditing(null);
-    setForm({ farmer_id: farmers[0]?.id || '', name: '', village: '', crop: '', area_acres: '' });
+    const farmer = farmers[0];
+    setForm({ farmer_id: farmer?.id || '', name: '', village: farmer?.village || '', crop: CROPS[0], area_acres: '' });
     setFormOpen(true);
   };
 
@@ -74,7 +78,7 @@ export default function FieldsPage() {
       farmer_id: fl.farmer_id,
       name: fl.name || '',
       village: fl.village,
-      crop: fl.crop || '',
+      crop: fl.crop || 'others',
       area_acres: String(Number(fl.area_acres)),
     });
     setFormOpen(true);
@@ -83,6 +87,13 @@ export default function FieldsPage() {
   const onSave = async (e: React.FormEvent) => {
     e.preventDefault();
     const area = Number(form.area_acres);
+    const payload = {
+      name: form.name.trim(),
+      village: form.village.trim(),
+      cropType: form.crop.toUpperCase(),
+      areaValue: area,
+      areaUnit: 'ACRE',
+    };
     if (!Number.isFinite(area) || area <= 0) {
       toast.error('Area must be greater than 0 acres');
       return;
@@ -90,27 +101,10 @@ export default function FieldsPage() {
     setSaving(true);
     try {
       if (editing) {
-        await apiRequest(`/api/fields/${editing.id}`, {
-          method: 'PATCH',
-          body: {
-            name: form.name.trim() || null,
-            village: form.village.trim(),
-            crop: form.crop.trim() || null,
-            area_acres: area,
-          },
-        });
+        await apiRequest(`/api/fields/${editing.id}`, { method: 'PATCH', body: payload });
         toast.success('Field updated');
       } else {
-        await apiRequest('/api/fields', {
-          method: 'POST',
-          body: {
-            farmer_id: form.farmer_id,
-            name: form.name.trim() || null,
-            village: form.village.trim(),
-            crop: form.crop.trim() || null,
-            area_acres: area,
-          },
-        });
+        await apiRequest('/api/fields', { method: 'POST', body: { ...payload, farmerId: form.farmer_id } });
         toast.success('Field created');
       }
       setFormOpen(false);
@@ -145,10 +139,12 @@ export default function FieldsPage() {
         title="Fields"
         subtitle={`Agricultural plots linked to farmers · ${totalAcres.toFixed(2)} total acres listed`}
         actions={
-          <button type="button" onClick={openCreate} className={btnPrimary}>
-            <Plus className="w-4 h-4" />
-            Add Field
-          </button>
+          isManager && (
+            <button type="button" onClick={openCreate} className={btnPrimary}>
+              <Plus className="w-4 h-4" />
+              Add Field
+            </button>
+          )
         }
       />
 
@@ -189,9 +185,11 @@ export default function FieldsPage() {
             title="No fields found"
             description="Associate plots with farmers to track crop and acreage details."
             action={
-              <button type="button" onClick={openCreate} className={btnPrimary}>
-                <Plus className="w-4 h-4" /> Add Field
-              </button>
+              isManager && (
+                <button type="button" onClick={openCreate} className={btnPrimary}>
+                  <Plus className="w-4 h-4" /> Add Field
+                </button>
+              )
             }
           />
         ) : (
@@ -210,7 +208,7 @@ export default function FieldsPage() {
               <tbody className="divide-y divide-slate-100">
                 {fields.map((fl) => (
                   <tr key={fl.id} className="hover:bg-emerald-50/30">
-                    <td className="px-6 py-3.5 font-medium text-slate-900">{fl.name || `Field #${fl.id}`}</td>
+                    <td className="px-6 py-3.5 font-medium text-slate-900">{fl.name}</td>
                     <td className="px-4 py-3.5 text-slate-700">
                       {fl.farmer_name}
                       {fl.farmer_phone && <span className="text-xs text-slate-400 block">{fl.farmer_phone}</span>}
@@ -221,7 +219,7 @@ export default function FieldsPage() {
                         {fl.village}
                       </span>
                     </td>
-                    <td className="px-4 py-3.5 text-slate-700">{fl.crop || '—'}</td>
+                    <td className="px-4 py-3.5 text-slate-700">{labelize(fl.crop)}</td>
                     <td className="px-4 py-3.5 text-right tabular-nums font-semibold text-emerald-700">
                       {Number(fl.area_acres).toFixed(2)} ac
                     </td>
@@ -265,7 +263,7 @@ export default function FieldsPage() {
                   setForm({
                     ...form,
                     farmer_id: e.target.value,
-                    village: form.village || sel?.village || '',
+                    village: sel?.village || '',
                   });
                 }}
                 className={inputCls}
@@ -280,8 +278,9 @@ export default function FieldsPage() {
             </InputField>
           )}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <InputField label="Plot / Field Name">
+            <InputField label="Plot / Field Name" required>
               <input
+                required
                 value={form.name}
                 onChange={(e) => setForm({ ...form, name: e.target.value })}
                 className={inputCls}
@@ -300,12 +299,13 @@ export default function FieldsPage() {
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <InputField label="Crop">
-              <input
-                value={form.crop}
-                onChange={(e) => setForm({ ...form, crop: e.target.value })}
-                className={inputCls}
-                placeholder="Wheat, Soybean, Gram..."
-              />
+              <select value={form.crop} onChange={(e) => setForm({ ...form, crop: e.target.value })} className={inputCls}>
+                {CROPS.map((crop) => (
+                  <option key={crop} value={crop}>
+                    {labelize(crop)}
+                  </option>
+                ))}
+              </select>
             </InputField>
             <InputField label="Area (Acres)" required>
               <input
@@ -335,7 +335,7 @@ export default function FieldsPage() {
       <ConfirmDialog
         open={Boolean(deleteTarget)}
         title="Delete Field"
-        message={`Delete field "${deleteTarget?.name || `#${deleteTarget?.id}`}"? Fields referenced by bookings cannot be removed.`}
+        message={`Delete field "${deleteTarget?.name}"? Fields referenced by bookings cannot be removed.`}
         confirmLabel="Delete"
         loading={deleting}
         onConfirm={onDelete}

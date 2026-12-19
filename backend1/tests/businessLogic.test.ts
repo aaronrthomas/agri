@@ -54,6 +54,20 @@ describe('Billing Calculator', () => {
     expect(res.totalAmount).toBe(3500);
   });
 
+  it('does not charge agreed downtime on hourly jobs', () => {
+    const res = calculateJobBilling({
+      billingUnit: BillingUnit.HOUR,
+      agreedRate: 1000,
+      startHourMeter: 120,
+      endHourMeter: 125,
+      downtimeHours: 1,
+      completedAreaAcres: 0,
+    });
+    expect(res.totalOperatingHours).toBe(5);
+    expect(res.billableQuantity).toBe(4);
+    expect(res.totalAmount).toBe(4000);
+  });
+
   it('calculates Seed Drill per-acre billing (₹900/acre)', () => {
     const res = calculateJobBilling({
       billingUnit: BillingUnit.ACRE,

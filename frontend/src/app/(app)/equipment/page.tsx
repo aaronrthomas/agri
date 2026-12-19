@@ -3,10 +3,10 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Plus, Search, Pencil, Trash2, Tractor, AlertTriangle, Loader2 } from 'lucide-react';
 import { apiRequest, ApiError } from '@/lib/api';
-import { formatINR, labelize, paiseToRupees, rupeesToPaise } from '@/lib/format';
+import { formatINR, labelize } from '@/lib/format';
 import { useAuth } from '@/context/AuthContext';
 import { useToast } from '@/context/ToastContext';
-import type { BillingUnit, Equipment, EquipmentStatus } from '@/types';
+import type { BillingUnit, Equipment, EquipmentCategory, EquipmentStatus } from '@/types';
 import {
   PageHeader,
   Card,
@@ -22,12 +22,17 @@ import {
   btnSecondary,
 } from '@/components/ui';
 
-const CATEGORIES = ['tractor', 'seed_drill', 'combine_harvester', 'straw_reaper', 'rotavator', 'trolley', 'other'];
+const BACKEND_STATUS: Record<EquipmentStatus, string> = {
+  available: 'AVAILABLE',
+  maintenance: 'UNDER_MAINTENANCE',
+  retired: 'OUT_OF_SERVICE',
+};
 
 export default function EquipmentPage() {
   const { isManager } = useAuth();
   const toast = useToast();
   const [items, setItems] = useState<Equipment[]>([]);
+  const [categories, setCategories] = useState<EquipmentCategory[]>([]);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('');
@@ -39,10 +44,10 @@ export default function EquipmentPage() {
   const [saving, setSaving] = useState(false);
   const [form, setForm] = useState({
     name: '',
-    category: 'tractor',
+    category_id: '',
     registration_number: '',
     billing_unit: 'hour' as BillingUnit,
-    rate_rupees: '1000',
+    rate_rupees: '',
     status: 'available' as EquipmentStatus,
     engine_hours: '0',
     service_due_hours: '',
@@ -58,7 +63,12 @@ export default function EquipmentPage() {
       if (search.trim()) qs.set('search', search.trim());
       if (statusFilter) qs.set('status', statusFilter);
       if (categoryFilter) qs.set('category', categoryFilter);
-      setItems(await apiRequest<Equipment[]>(`/api/equipment?${qs.toString()}`));
+      const [list, cats] = await Promise.all([
+        apiRequest<Equipment[]>(`/api/equipment?${qs.toString()}`),
+        apiRequest<EquipmentCategory[]>('/api/equipment/categories'),
+      ]);
+      setItems(list);
+      setCategories(cats);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Failed to load equipment');
     } finally {
@@ -71,14 +81,23 @@ export default function EquipmentPage() {
     return () => clearTimeout(t);
   }, [load]);
 
+  // The rate belongs to the category, so every machine in it shares the rate
+  const rateOf = (categoryId: string) => {
+    const category = categories.find((c) => c.id === categoryId);
+    return {
+      billing_unit: (category?.billingUnit?.toLowerCase() || 'hour') as BillingUnit,
+      rate_rupees: String(Number(category?.rateAmount ?? 0)),
+    };
+  };
+
   const openCreate = () => {
+    const categoryId = (categories.find((c) => c.code === 'TRACTOR') || categories[0])?.id || '';
     setEditing(null);
     setForm({
       name: '',
-      category: 'tractor',
+      category_id: categoryId,
       registration_number: '',
-      billing_unit: 'hour',
-      rate_rupees: '1000',
+      ...rateOf(categoryId),
       status: 'available',
       engine_hours: '0',
       service_due_hours: '',
@@ -90,10 +109,9 @@ export default function EquipmentPage() {
     setEditing(eq);
     setForm({
       name: eq.name,
-      category: eq.category,
+      category_id: eq.category_id,
       registration_number: eq.registration_number || '',
-      billing_unit: eq.billing_unit,
-      rate_rupees: paiseToRupees(eq.rate_paise),
+      ...rateOf(eq.category_id),
       status: eq.status,
       engine_hours: String(Number(eq.engine_hours)),
       service_due_hours: eq.service_due_hours ? String(Number(eq.service_due_hours)) : '',
@@ -107,21 +125,34 @@ export default function EquipmentPage() {
     try {
       const payload = {
         name: form.name.trim(),
-        category: form.category.trim(),
-        registration_number: form.registration_number.trim() || null,
-        billing_unit: form.billing_unit,
-        rate_paise: rupeesToPaise(form.rate_rupees),
-        engine_hours: Number(form.engine_hours || 0),
-        service_due_hours: form.service_due_hours ? Number(form.service_due_hours) : null,
-        ...(editing ? { status: form.status } : {}),
+        registrationNumber: form.registration_number.trim() || (editing ? '' : null),
+        hourMeterReading: Number(form.engine_hours || 0),
+        ...(form.service_due_hours ? { nextServiceDueHours: Number(form.service_due_hours) } : {}),
       };
       if (editing) {
-        await apiRequest(`/api/equipment/${editing.id}`, { method: 'PATCH', body: payload });
-        toast.success('Equipment updated. Existing confirmed bookings retain their locked rates.');
+        // A rented machine also shows as "available" here, so only send a status the user changed
+        const status = form.status !== editing.status ? { status: BACKEND_STATUS[form.status] } : {};
+        await apiRequest(`/api/equipment/${editing.id}`, { method: 'PATCH', body: { ...payload, ...status } });
       } else {
-        await apiRequest('/api/equipment', { method: 'POST', body: payload });
-        toast.success('Equipment added to fleet');
+        await apiRequest('/api/equipment', { method: 'POST', body: { ...payload, categoryId: form.category_id } });
       }
+
+      const current = rateOf(form.category_id);
+      if (
+        selectedCategory?.rentalServiceId &&
+        (Number(current.rate_rupees) !== Number(form.rate_rupees) || current.billing_unit !== form.billing_unit)
+      ) {
+        await apiRequest('/api/bookings/rate-cards', {
+          method: 'POST',
+          body: {
+            rentalServiceId: selectedCategory.rentalServiceId,
+            billingUnit: form.billing_unit.toUpperCase(),
+            rateAmount: Number(form.rate_rupees),
+            depositAmount: Number(selectedCategory.depositAmount ?? 0),
+          },
+        });
+      }
+      toast.success(editing ? 'Equipment updated. Existing bookings keep their agreed rates.' : 'Equipment added to fleet');
       setFormOpen(false);
       load();
     } catch (err) {
@@ -145,6 +176,8 @@ export default function EquipmentPage() {
       setDeleting(false);
     }
   };
+
+  const selectedCategory = categories.find((c) => c.id === form.category_id);
 
   return (
     <div className="space-y-5">
@@ -174,9 +207,9 @@ export default function EquipmentPage() {
         </div>
         <select value={categoryFilter} onChange={(e) => setCategoryFilter(e.target.value)} className={`${inputCls} sm:w-48`}>
           <option value="">All categories</option>
-          {CATEGORIES.map((c) => (
-            <option key={c} value={c}>
-              {labelize(c)}
+          {categories.map((c) => (
+            <option key={c.id} value={c.name}>
+              {c.name}
             </option>
           ))}
         </select>
@@ -295,7 +328,7 @@ export default function EquipmentPage() {
         open={formOpen}
         onClose={() => setFormOpen(false)}
         title={editing ? 'Edit Equipment' : 'Add Equipment'}
-        subtitle="Updating rental rates never changes already confirmed bookings"
+        subtitle="A new rate only applies to new bookings"
       >
         <form onSubmit={onSave} className="space-y-4">
           <InputField label="Equipment Name" required>
@@ -310,13 +343,14 @@ export default function EquipmentPage() {
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <InputField label="Category" required>
               <select
-                value={form.category}
-                onChange={(e) => setForm({ ...form, category: e.target.value })}
+                value={form.category_id}
+                disabled={Boolean(editing)}
+                onChange={(e) => setForm({ ...form, category_id: e.target.value, ...rateOf(e.target.value) })}
                 className={inputCls}
               >
-                {CATEGORIES.map((c) => (
-                  <option key={c} value={c}>
-                    {labelize(c)}
+                {categories.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
                   </option>
                 ))}
               </select>
@@ -354,6 +388,10 @@ export default function EquipmentPage() {
               />
             </InputField>
           </div>
+          <p className="text-xs text-slate-500">
+            This rate applies to every machine in{' '}
+            {selectedCategory?.isSmallTool ? 'the small tool categories' : `the ${selectedCategory?.name} category`}.
+          </p>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <InputField label="Engine Hours">
               <input

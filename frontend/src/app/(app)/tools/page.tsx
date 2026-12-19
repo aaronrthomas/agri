@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Plus, ArrowUpRight, RotateCcw, Hammer, Pencil, Trash2, Loader2 } from 'lucide-react';
 import { apiRequest, ApiError } from '@/lib/api';
-import { formatDateTime, formatINR, localInputToISO, paiseToRupees, rupeesToPaise, toLocalDateTimeInput } from '@/lib/format';
+import { formatDateTime, formatINR, localInputToISO, rupeesToPaise, toLocalDateTimeInput } from '@/lib/format';
 import { useAuth } from '@/context/AuthContext';
 import { useToast } from '@/context/ToastContext';
 import type { Farmer, Tool, ToolRental } from '@/types';
@@ -22,6 +22,20 @@ import {
   btnSecondary,
 } from '@/components/ui';
 
+const DAY_MS = 86400000;
+
+/** Same rules the backend applies when the return is saved. */
+function returnCharges(tool: Tool, damagePaise: number) {
+  const now = Date.now();
+  const daysSince = (date?: string | null) => Math.ceil((now - new Date(date || now).getTime()) / DAY_MS);
+  const days = Math.max(1, daysSince(tool.checkout_at));
+  const lateDays = Math.max(0, daysSince(tool.due_at));
+  const rent = days * Number(tool.rate_paise);
+  const lateFee = lateDays * Number(tool.late_fee_per_day_paise || 0);
+  const balance = Number(tool.active_deposit_paise || 0) - rent - lateFee - damagePaise;
+  return { days, lateDays, rent, lateFee, refund: Math.max(0, balance), due: Math.max(0, -balance) };
+}
+
 export default function ToolsPage() {
   const { isManager } = useAuth();
   const toast = useToast();
@@ -35,7 +49,7 @@ export default function ToolsPage() {
   // Tool CRUD
   const [toolOpen, setToolOpen] = useState(false);
   const [editingTool, setEditingTool] = useState<Tool | null>(null);
-  const [toolForm, setToolForm] = useState({ name: '', description: '', rate_rupees: '300' });
+  const [toolForm, setToolForm] = useState({ name: '', description: '' });
   const [deleteTarget, setDeleteTarget] = useState<Tool | null>(null);
 
   // Checkout
@@ -43,8 +57,8 @@ export default function ToolsPage() {
   const [checkoutForm, setCheckoutForm] = useState({ farmer_id: '', due_at: '', deposit_rupees: '1000', condition_out: '' });
 
   // Return
-  const [returnTarget, setReturnTarget] = useState<{ rentalId: string; toolName: string; depositPaise: number } | null>(null);
-  const [returnForm, setReturnForm] = useState({ condition_in: '', late_fee_rupees: '0', damage_fee_rupees: '0' });
+  const [returnTarget, setReturnTarget] = useState<Tool | null>(null);
+  const [returnForm, setReturnForm] = useState({ condition: 'GOOD', notes: '', damage_fee_rupees: '0' });
 
   const [saving, setSaving] = useState(false);
 
@@ -75,16 +89,14 @@ export default function ToolsPage() {
     e.preventDefault();
     setSaving(true);
     try {
-      const payload = {
-        name: toolForm.name.trim(),
-        description: toolForm.description.trim() || null,
-        rate_paise: rupeesToPaise(toolForm.rate_rupees || 0),
-      };
+      const payload = { name: toolForm.name.trim(), notes: toolForm.description.trim() };
       if (editingTool) {
         await apiRequest(`/api/tools/${editingTool.id}`, { method: 'PATCH', body: payload });
         toast.success('Tool updated');
       } else {
-        await apiRequest('/api/tools', { method: 'POST', body: payload });
+        const categories = await apiRequest<Array<{ id: string; code: string }>>('/api/equipment/categories');
+        const categoryId = categories.find((c) => c.code === 'SMALL_TOOL')?.id;
+        await apiRequest('/api/tools', { method: 'POST', body: { ...payload, categoryId } });
         toast.success('Tool added');
       }
       setToolOpen(false);
@@ -114,14 +126,14 @@ export default function ToolsPage() {
     if (!checkoutTool) return;
     setSaving(true);
     try {
-      await apiRequest('/api/tools/checkout', {
+      await apiRequest('/api/tools/rentals/checkout', {
         method: 'POST',
         body: {
-          tool_id: String(checkoutTool.id),
-          farmer_id: String(checkoutForm.farmer_id),
-          due_at: localInputToISO(checkoutForm.due_at),
-          deposit_paise: rupeesToPaise(checkoutForm.deposit_rupees || 0),
-          condition_out: checkoutForm.condition_out.trim() || null,
+          equipmentId: checkoutTool.id,
+          farmerId: checkoutForm.farmer_id,
+          expectedReturnDate: localInputToISO(checkoutForm.due_at),
+          depositAmountOverride: Number(checkoutForm.deposit_rupees || 0),
+          checkoutRemarks: checkoutForm.condition_out.trim() || null,
         },
       });
       toast.success(`${checkoutTool.name} checked out!`);
@@ -139,16 +151,22 @@ export default function ToolsPage() {
     if (!returnTarget) return;
     setSaving(true);
     try {
-      const res = await apiRequest<ToolRental>('/api/tools/return', {
-        method: 'POST',
-        body: {
-          rental_id: Number(returnTarget.rentalId),
-          condition_in: returnForm.condition_in.trim() || null,
-          late_fee_paise: rupeesToPaise(returnForm.late_fee_rupees || 0),
-          damage_fee_paise: rupeesToPaise(returnForm.damage_fee_rupees || 0),
-        },
-      });
-      toast.success(`Tool returned! Refund: ${formatINR(res.refund_paise)}`);
+      const { charges } = await apiRequest<{ charges: { refundableBalance: number; additionalDue: number } }>(
+        `/api/tools/rentals/${returnTarget.active_rental_id}/return`,
+        {
+          method: 'POST',
+          body: {
+            returnCondition: returnForm.condition,
+            damageCharge: Number(returnForm.damage_fee_rupees || 0),
+            returnRemarks: returnForm.notes.trim() || null,
+          },
+        }
+      );
+      toast.success(
+        charges.additionalDue > 0
+          ? `Tool returned! Farmer owes ${formatINR(rupeesToPaise(charges.additionalDue))}`
+          : `Tool returned! Refund: ${formatINR(rupeesToPaise(charges.refundableBalance))}`
+      );
       setReturnTarget(null);
       load();
     } catch (err) {
@@ -173,14 +191,7 @@ export default function ToolsPage() {
     }
   };
 
-  const refundPreview = returnTarget
-    ? Math.max(
-        0,
-        returnTarget.depositPaise -
-          rupeesToPaise(returnForm.late_fee_rupees || 0) -
-          rupeesToPaise(returnForm.damage_fee_rupees || 0)
-      )
-    : 0;
+  const preview = returnTarget && returnCharges(returnTarget, rupeesToPaise(returnForm.damage_fee_rupees || 0));
 
   const overdueCount = rentals.filter((r) => r.is_overdue).length;
 
@@ -212,7 +223,7 @@ export default function ToolsPage() {
                 type="button"
                 onClick={() => {
                   setEditingTool(null);
-                  setToolForm({ name: '', description: '', rate_rupees: '300' });
+                  setToolForm({ name: '', description: '' });
                   setToolOpen(true);
                 }}
                 className={btnPrimary}
@@ -251,7 +262,7 @@ export default function ToolsPage() {
                     </div>
                     <StatusBadge
                       status={t.available ? 'available' : t.is_overdue ? 'overdue' : 'rented'}
-                      label={t.available ? 'Available' : t.is_overdue ? 'Overdue' : 'Checked Out'}
+                      label={t.available ? 'Available' : t.is_overdue ? 'Overdue' : t.active_rental_id ? 'Checked Out' : 'Unavailable'}
                     />
                   </div>
                   {t.description && <p className="text-xs text-slate-500 mt-3">{t.description}</p>}
@@ -269,16 +280,14 @@ export default function ToolsPage() {
                     <button type="button" onClick={() => openCheckout(t)} className={`${btnPrimary} py-1.5 px-3 text-xs`}>
                       <ArrowUpRight className="w-3.5 h-3.5" /> Check Out
                     </button>
+                  ) : !t.active_rental_id ? (
+                    <span className="text-xs text-slate-500">Not available for rent</span>
                   ) : (
                     <button
                       type="button"
                       onClick={() => {
-                        setReturnTarget({
-                          rentalId: t.active_rental_id!,
-                          toolName: t.name,
-                          depositPaise: Number(t.active_deposit_paise || 0),
-                        });
-                        setReturnForm({ condition_in: 'Good', late_fee_rupees: '0', damage_fee_rupees: '0' });
+                        setReturnTarget(t);
+                        setReturnForm({ condition: 'GOOD', notes: '', damage_fee_rupees: '0' });
                       }}
                       className={`${btnSecondary} py-1.5 px-3 text-xs`}
                     >
@@ -291,11 +300,7 @@ export default function ToolsPage() {
                         type="button"
                         onClick={() => {
                           setEditingTool(t);
-                          setToolForm({
-                            name: t.name,
-                            description: t.description || '',
-                            rate_rupees: paiseToRupees(t.rate_paise),
-                          });
+                          setToolForm({ name: t.name, description: t.description || '' });
                           setToolOpen(true);
                         }}
                         className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100"
@@ -384,9 +389,6 @@ export default function ToolsPage() {
           <InputField label="Tool Name" required>
             <input required value={toolForm.name} onChange={(e) => setToolForm({ ...toolForm, name: e.target.value })} className={inputCls} />
           </InputField>
-          <InputField label="Daily Rental Rate (₹)" required>
-            <input required type="number" min="0" step="0.01" value={toolForm.rate_rupees} onChange={(e) => setToolForm({ ...toolForm, rate_rupees: e.target.value })} className={inputCls} />
-          </InputField>
           <InputField label="Description">
             <textarea rows={2} value={toolForm.description} onChange={(e) => setToolForm({ ...toolForm, description: e.target.value })} className={inputCls} />
           </InputField>
@@ -432,24 +434,36 @@ export default function ToolsPage() {
       </Modal>
 
       {/* Return Modal */}
-      <Modal open={Boolean(returnTarget)} onClose={() => setReturnTarget(null)} title={`Return — ${returnTarget?.toolName}`}>
+      <Modal open={Boolean(returnTarget)} onClose={() => setReturnTarget(null)} title={`Return — ${returnTarget?.name}`}>
         <form onSubmit={onReturn} className="space-y-4">
-          <div className="rounded-xl bg-slate-50 border border-slate-200 p-3 text-xs">
-            Security Deposit Held: <strong>{formatINR(returnTarget?.depositPaise)}</strong>
-          </div>
+          {preview && (
+            <div className="rounded-xl bg-slate-50 border border-slate-200 p-3 text-xs space-y-1">
+              <p>Security Deposit Held: <strong>{formatINR(returnTarget?.active_deposit_paise)}</strong></p>
+              <p>Rent ({preview.days} day{preview.days === 1 ? '' : 's'}): <strong>{formatINR(preview.rent)}</strong></p>
+              {preview.lateDays > 0 && (
+                <p>Late fee ({preview.lateDays} day{preview.lateDays === 1 ? '' : 's'}): <strong>{formatINR(preview.lateFee)}</strong></p>
+              )}
+            </div>
+          )}
           <div className="grid grid-cols-2 gap-4">
-            <InputField label="Late Fee (₹)">
-              <input type="number" min="0" step="0.01" value={returnForm.late_fee_rupees} onChange={(e) => setReturnForm({ ...returnForm, late_fee_rupees: e.target.value })} className={inputCls} />
+            <InputField label="Condition on Return">
+              <select value={returnForm.condition} onChange={(e) => setReturnForm({ ...returnForm, condition: e.target.value })} className={inputCls}>
+                <option value="EXCELLENT">Excellent</option>
+                <option value="GOOD">Good</option>
+                <option value="FAIR">Fair</option>
+                <option value="POOR">Poor</option>
+                <option value="DAMAGED">Damaged (send to maintenance)</option>
+              </select>
             </InputField>
             <InputField label="Damage Fee (₹)">
               <input type="number" min="0" step="0.01" value={returnForm.damage_fee_rupees} onChange={(e) => setReturnForm({ ...returnForm, damage_fee_rupees: e.target.value })} className={inputCls} />
             </InputField>
           </div>
           <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-3 text-sm font-semibold text-emerald-900">
-            Deposit Refund to Farmer: {formatINR(refundPreview)}
+            {preview?.due ? `Farmer Still Owes: ${formatINR(preview.due)}` : `Deposit Refund to Farmer: ${formatINR(preview?.refund)}`}
           </div>
-          <InputField label="Condition on Return">
-            <input value={returnForm.condition_in} onChange={(e) => setReturnForm({ ...returnForm, condition_in: e.target.value })} className={inputCls} />
+          <InputField label="Notes">
+            <input value={returnForm.notes} onChange={(e) => setReturnForm({ ...returnForm, notes: e.target.value })} className={inputCls} />
           </InputField>
           <div className="flex justify-end gap-2 pt-2">
             <button type="button" onClick={() => setReturnTarget(null)} className={btnSecondary}>Cancel</button>
