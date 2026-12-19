@@ -771,13 +771,14 @@ async function seedDemoData(client: PoolClient, passwordHash: string) {
     const start = at(-(165 - i * 2), 7);
     const end = at(-(165 - i * 2), 14);
     const confirmed = i < 75;
+    const downtime = i % 6 === 0 ? 30 : 0; // minutes
     const { booking, farmer, field } = addBooking(
       i, machine, start, end, confirmed ? 'COMPLETED' : 'IN_PROGRESS',
       `Scheduled ${machine.service_name} job for ${villageName(i)}`, i,
     );
     const job = addJob(
       booking.id, machine, operator, start, end, confirmed ? 'COMPLETED' : 'SUBMITTED',
-      confirmed ? 'Work verified on field' : 'Awaiting farmer confirmation', i % 6 === 0 ? 30 : 0,
+      confirmed ? 'Work verified on field' : 'Awaiting farmer confirmation', downtime,
     );
 
     const hours = 4 + (i % 5) * 0.5;
@@ -785,7 +786,7 @@ async function seedDemoData(client: PoolClient, passwordHash: string) {
     machine.meter = roundMoney(startMeter + hours);
     measurements.push({
       job_id: job.id, start_hour_meter: startMeter, end_hour_meter: machine.meter,
-      total_operating_hours: hours, billable_hours: hours,
+      total_operating_hours: hours, billable_hours: hours - downtime / 60,
       completed_area_acres: field.area_acres, billable_acres: field.area_acres,
       original_area_input: field.area_acres, original_area_unit: 'ACRE', recorded_at: end,
     });
@@ -812,7 +813,8 @@ async function seedDemoData(client: PoolClient, passwordHash: string) {
     if (i >= 68) continue;
     const bill = calculateJobBilling({
       billingUnit: machine.unit as BillingUnit, agreedRate: machine.rate,
-      startHourMeter: startMeter, endHourMeter: machine.meter, completedAreaAcres: field.area_acres,
+      startHourMeter: startMeter, endHourMeter: machine.meter, downtimeHours: downtime / 60,
+      completedAreaAcres: field.area_acres,
       discountAmount: i % 10 === 0 ? 500 : 0,
     });
     // 65% paid, 20% half paid, 15% unpaid

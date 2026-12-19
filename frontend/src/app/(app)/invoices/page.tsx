@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import { Plus, Search, Printer, IndianRupee, Sprout, Loader2 } from 'lucide-react';
-import { apiRequest, ApiError } from '@/lib/api';
+import { apiRequest, ApiError, toPaymentMethod } from '@/lib/api';
 import {
   calcInvoicePreviewPaise,
   formatDate,
@@ -41,7 +41,7 @@ export default function InvoicesPage() {
 
   // Create invoice modal
   const [createOpen, setCreateOpen] = useState(false);
-  const [selectedBookingId, setSelectedBookingId] = useState('');
+  const [selectedJobId, setSelectedJobId] = useState('');
   const [discountRupees, setDiscountRupees] = useState('0');
   const [saving, setSaving] = useState(false);
 
@@ -62,10 +62,10 @@ export default function InvoicesPage() {
       if (search.trim()) qs.set('search', search.trim());
       const [invs, jobs] = await Promise.all([
         apiRequest<Invoice[]>(`/api/invoices?${qs.toString()}`),
-        apiRequest<Job[]>('/api/jobs?farmer_confirmed=true'),
+        apiRequest<Job[]>('/api/jobs'),
       ]);
       setInvoices(invs);
-      setUnbilledJobs(jobs.filter((j) => !j.invoice_id));
+      setUnbilledJobs(jobs.filter((j) => j.farmer_confirmed && !j.invoice_id));
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Failed to load invoices');
     } finally {
@@ -78,13 +78,13 @@ export default function InvoicesPage() {
     return () => clearTimeout(t);
   }, [load]);
 
-  const selectedJob = unbilledJobs.find((j) => j.booking_id === selectedBookingId);
+  const selectedJob = unbilledJobs.find((j) => j.id === selectedJobId);
+  // Same quantities the backend bills: hours without downtime, acres covered, or one day
   const calcUnits = (j?: Job) => {
     if (!j) return 0;
-    if (j.agreed_billing_unit === 'hour') return Math.max(0, Number(j.end_meter) - Number(j.start_meter) - Number(j.downtime_hours));
-    if (j.agreed_billing_unit === 'acre') return Number(j.area_acres || 0);
-    if (j.start_at && j.end_at) return Math.ceil((new Date(j.end_at).getTime() - new Date(j.start_at).getTime()) / 86400000);
-    return 0;
+    if (j.agreed_billing_unit === 'hour') return Math.round(Number(j.billable_hours) * 100) / 100;
+    if (j.agreed_billing_unit === 'acre') return Math.round(Number(j.area_acres || 0) * 100) / 100;
+    return 1;
   };
   const previewUnits = calcUnits(selectedJob);
   const previewTotal = selectedJob
@@ -97,15 +97,12 @@ export default function InvoicesPage() {
 
   const onCreateInvoice = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedBookingId) return;
+    if (!selectedJobId) return;
     setSaving(true);
     try {
-      await apiRequest('/api/invoices', {
+      await apiRequest('/api/invoices/from-job', {
         method: 'POST',
-        body: {
-          booking_id: Number(selectedBookingId),
-          discount_paise: isManager ? rupeesToPaise(discountRupees || 0) : 0,
-        },
+        body: { jobId: selectedJobId, discountAmount: isManager ? Number(discountRupees || 0) : 0 },
       });
       toast.success('Invoice generated from locked booking rate!');
       setCreateOpen(false);
@@ -147,8 +144,6 @@ export default function InvoicesPage() {
       toast.error('Payment amount must be greater than zero');
       return;
     }
-    const paymentMethod =
-      payForm.method === 'credit_adjustment' ? 'ADJUSTMENT' : payForm.method.toUpperCase();
     setSaving(true);
     try {
       await apiRequest('/api/payments', {
@@ -157,7 +152,7 @@ export default function InvoicesPage() {
           farmerId: String(payTarget.farmer_id),
           invoiceId: String(payTarget.id),
           amountPaid: amt / 100,
-          paymentMethod,
+          paymentMethod: toPaymentMethod(payForm.method),
           transactionRef: payForm.reference.trim() || null,
         },
       });
@@ -181,7 +176,7 @@ export default function InvoicesPage() {
             type="button"
             disabled={unbilledJobs.length === 0}
             onClick={() => {
-              setSelectedBookingId(unbilledJobs[0]?.booking_id || '');
+              setSelectedJobId(unbilledJobs[0]?.id || '');
               setDiscountRupees('0');
               setCreateOpen(true);
             }}
@@ -253,7 +248,7 @@ export default function InvoicesPage() {
                 {invoices.map((inv) => (
                   <tr key={inv.id} className="hover:bg-emerald-50/30">
                     <td className="px-5 py-3.5 whitespace-nowrap">
-                      <p className="font-semibold text-slate-900">#{inv.id}</p>
+                      <p className="font-semibold text-slate-900">{inv.code}</p>
                       <p className="text-xs text-slate-500">{formatDate(inv.created_at)}</p>
                     </td>
                     <td className="px-4 py-3.5">
@@ -315,10 +310,10 @@ export default function InvoicesPage() {
       >
         <form onSubmit={onCreateInvoice} className="space-y-4">
           <InputField label="Completed Verified Job" required>
-            <select required value={selectedBookingId} onChange={(e) => setSelectedBookingId(e.target.value)} className={inputCls}>
+            <select required value={selectedJobId} onChange={(e) => setSelectedJobId(e.target.value)} className={inputCls}>
               {unbilledJobs.map((j) => (
-                <option key={j.id} value={j.booking_id}>
-                  Job #{j.id} (Bk #{j.booking_id}) — {j.farmer_name} · {j.equipment_name}
+                <option key={j.id} value={j.id}>
+                  {j.code} ({j.booking_code}) — {j.farmer_name} · {j.equipment_name}
                 </option>
               ))}
             </select>
@@ -386,7 +381,7 @@ export default function InvoicesPage() {
       <Modal
         open={Boolean(payTarget)}
         onClose={() => setPayTarget(null)}
-        title={`Record Payment — Invoice #${payTarget?.id}`}
+        title={`Record Payment — ${payTarget?.code}`}
         subtitle={`Outstanding balance: ${formatINR(payTarget?.outstanding_paise)}`}
       >
         <form onSubmit={onRecordPayment} className="space-y-4">
@@ -437,7 +432,7 @@ export default function InvoicesPage() {
       <Modal
         open={Boolean(printInvoice)}
         onClose={() => setPrintInvoice(null)}
-        title={`Invoice #${printInvoice?.id}`}
+        title={`Invoice ${printInvoice?.code}`}
         size="lg"
       >
         {printLoading || !printInvoice ? (
@@ -456,9 +451,9 @@ export default function InvoicesPage() {
                   </div>
                 </div>
                 <div className="text-right text-xs">
-                  <p className="text-lg font-bold text-slate-900">INVOICE #{printInvoice.id}</p>
+                  <p className="text-lg font-bold text-slate-900">{printInvoice.code}</p>
                   <p className="text-slate-500">Date: {formatDate(printInvoice.created_at)}</p>
-                  <p className="text-slate-500">Booking #{printInvoice.booking_id}</p>
+                  <p className="text-slate-500">Reference: {printInvoice.source_code}</p>
                 </div>
               </div>
 
@@ -492,7 +487,7 @@ export default function InvoicesPage() {
                       <p className="font-medium">{printInvoice.equipment_name}</p>
                       <p className="text-xs text-slate-500">
                         {printInvoice.agreed_billing_unit === 'hour' && printInvoice.start_meter != null
-                          ? `Meter ${printInvoice.start_meter} → ${printInvoice.end_meter} (Downtime: ${printInvoice.downtime_hours || 0} hr)`
+                          ? `Meter ${printInvoice.start_meter} → ${printInvoice.end_meter} (Downtime: ${Number(printInvoice.downtime_hours || 0).toFixed(2)} hr, not charged)`
                           : printInvoice.agreed_billing_unit === 'acre' && printInvoice.area_acres
                           ? `Verified Area: ${Number(printInvoice.area_acres).toFixed(2)} acres`
                           : 'Verified field rental'}
@@ -503,7 +498,7 @@ export default function InvoicesPage() {
                     </td>
                     <td className="px-4 py-3 text-right tabular-nums">{formatINR(printInvoice.rate_paise)}</td>
                     <td className="px-4 py-3 text-right tabular-nums font-medium">
-                      {formatINR(Number(printInvoice.total_paise) + Number(printInvoice.discount_paise || 0))}
+                      {formatINR(printInvoice.rental_paise)}
                     </td>
                   </tr>
                 </tbody>
@@ -511,12 +506,19 @@ export default function InvoicesPage() {
 
               <div className="flex justify-end">
                 <div className="w-64 space-y-1.5 text-sm">
-                  {Number(printInvoice.discount_paise || 0) > 0 && (
-                    <div className="flex justify-between text-rose-700 text-xs">
-                      <span>Discount</span>
-                      <span className="tabular-nums">-{formatINR(printInvoice.discount_paise)}</span>
-                    </div>
-                  )}
+                  {[
+                    { label: 'Additional charges', paise: Number(printInvoice.additional_paise) },
+                    { label: 'Discount', paise: -Number(printInvoice.discount_paise) },
+                    { label: 'Tax', paise: Number(printInvoice.tax_paise) },
+                    { label: 'Paid from deposit', paise: -Number(printInvoice.deposit_used_paise) },
+                  ]
+                    .filter((row) => row.paise !== 0)
+                    .map((row) => (
+                      <div key={row.label} className="flex justify-between text-slate-600 text-xs">
+                        <span>{row.label}</span>
+                        <span className="tabular-nums">{formatINR(row.paise)}</span>
+                      </div>
+                    ))}
                   <div className="flex justify-between font-bold text-base border-t border-slate-200 pt-2">
                     <span>Total</span>
                     <span className="tabular-nums">{formatINR(printInvoice.total_paise)}</span>

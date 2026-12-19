@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Plus, AlertTriangle, CalendarClock, Loader2 } from 'lucide-react';
 import { apiRequest, ApiError } from '@/lib/api';
-import { formatDateTime, formatINR, localInputToISO, rupeesToPaise, toLocalDateTimeInput } from '@/lib/format';
+import { formatDateTime, formatINR, localInputToISO, toLocalDateTimeInput } from '@/lib/format';
 import { useAuth } from '@/context/AuthContext';
 import { useToast } from '@/context/ToastContext';
 import type { Booking, Equipment, MaintenanceKind, MaintenanceRecord, Operator } from '@/types';
@@ -20,6 +20,12 @@ import {
   btnPrimary,
   btnSecondary,
 } from '@/components/ui';
+
+const EVENT_TYPES: Record<MaintenanceKind, { type: string; label: string }> = {
+  service: { type: 'PREVENTIVE', label: 'Routine Service' },
+  breakdown: { type: 'BREAKDOWN', label: 'Breakdown (machine becomes unavailable)' },
+  repair: { type: 'REPAIR', label: 'Repair Complete (machine becomes available)' },
+};
 
 export default function MaintenancePage() {
   const { isManager } = useAuth();
@@ -79,18 +85,20 @@ export default function MaintenancePage() {
 
   const onSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    // A breakdown, or a service in the workshop, keeps the machine unavailable until it is repaired
+    const takesOffRoad = form.kind === 'breakdown' || (form.kind === 'service' && form.set_maintenance);
     setSaving(true);
     try {
       await apiRequest('/api/maintenance', {
         method: 'POST',
         body: {
-          equipment_id: Number(form.equipment_id),
-          kind: form.kind,
-          mechanic: form.mechanic.trim() || null,
-          cost_paise: rupeesToPaise(form.cost_rupees || 0),
-          at_engine_hours: form.at_engine_hours ? Number(form.at_engine_hours) : undefined,
-          notes: form.notes.trim() || null,
-          ...(form.kind === 'service' ? { set_maintenance: form.set_maintenance } : {}),
+          equipmentId: form.equipment_id,
+          maintenanceType: EVENT_TYPES[form.kind].type,
+          problemDescription: form.notes.trim(),
+          assignedMechanic: form.mechanic.trim() || null,
+          laborCost: Number(form.cost_rupees || 0),
+          meterReadingAtReport: form.at_engine_hours ? Number(form.at_engine_hours) : null,
+          completed: !takesOffRoad,
         },
       });
       toast.success(
@@ -114,7 +122,7 @@ export default function MaintenancePage() {
     setReschedForm({
       start_at: toLocalDateTimeInput(bk.start_at),
       end_at: toLocalDateTimeInput(bk.end_at),
-      equipment_id: equipment.find((x) => x.status === 'available' && x.billing_unit === bk.agreed_billing_unit)?.id || bk.equipment_id,
+      equipment_id: equipment.find((x) => x.status === 'available' && x.category === bk.equipment_category)?.id || '',
       operator_id: bk.operator_id || '',
     });
   };
@@ -124,13 +132,14 @@ export default function MaintenancePage() {
     if (!reschedTarget) return;
     setSaving(true);
     try {
-      await apiRequest(`/api/bookings/${reschedTarget.id}/reschedule`, {
+      await apiRequest(`/api/scheduling/allocations/${reschedTarget.allocation_id}/reschedule`, {
         method: 'PATCH',
         body: {
-          start_at: localInputToISO(reschedForm.start_at),
-          end_at: localInputToISO(reschedForm.end_at),
-          equipment_id: Number(reschedForm.equipment_id),
-          operator_id: reschedForm.operator_id ? Number(reschedForm.operator_id) : null,
+          scheduledStart: localInputToISO(reschedForm.start_at),
+          scheduledEnd: localInputToISO(reschedForm.end_at),
+          equipmentId: reschedForm.equipment_id,
+          operatorId: reschedForm.operator_id,
+          reason: 'Rescheduled from the maintenance page',
         },
       });
       toast.success('Affected booking rescheduled!');
@@ -144,7 +153,7 @@ export default function MaintenancePage() {
   };
 
   const compatibleEquipment = reschedTarget
-    ? equipment.filter((eq) => eq.status === 'available' && eq.billing_unit === reschedTarget.agreed_billing_unit)
+    ? equipment.filter((eq) => eq.status === 'available' && eq.category === reschedTarget.equipment_category)
     : equipment;
 
   return (
@@ -191,7 +200,7 @@ export default function MaintenancePage() {
               <div key={bk.id} className="bg-white rounded-xl border border-rose-200 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div className="text-sm">
                   <p className="font-semibold text-slate-900">
-                    Booking #{bk.id} — {bk.equipment_name} <span className="text-xs font-normal text-rose-600">({bk.equipment_status})</span>
+                    Booking {bk.code} — {bk.equipment_name} <span className="text-xs font-normal text-rose-600">({bk.equipment_status})</span>
                   </p>
                   <p className="text-xs text-slate-500 mt-0.5">
                     {bk.farmer_name} ({bk.farmer_village}) · {bk.farmer_phone} · {formatDateTime(bk.start_at)} → {formatDateTime(bk.end_at)}
@@ -299,9 +308,11 @@ export default function MaintenancePage() {
                 onChange={(e) => setForm({ ...form, kind: e.target.value as MaintenanceKind })}
                 className={inputCls}
               >
-                <option value="service">Routine Service</option>
-                <option value="breakdown">Breakdown (sets maintenance)</option>
-                <option value="repair">Repair Complete (marks available)</option>
+                {Object.entries(EVENT_TYPES).map(([kind, { label }]) => (
+                  <option key={kind} value={kind}>
+                    {label}
+                  </option>
+                ))}
               </select>
             </InputField>
           </div>
@@ -346,8 +357,10 @@ export default function MaintenancePage() {
               />
             </InputField>
           </div>
-          <InputField label="Notes / Work Details">
+          <InputField label="Notes / Work Details" required>
             <textarea
+              required
+              minLength={3}
               rows={3}
               value={form.notes}
               onChange={(e) => setForm({ ...form, notes: e.target.value })}
@@ -370,7 +383,7 @@ export default function MaintenancePage() {
       <Modal
         open={Boolean(reschedTarget)}
         onClose={() => setReschedTarget(null)}
-        title={`Reschedule Booking #${reschedTarget?.id}`}
+        title={`Reschedule Booking ${reschedTarget?.code}`}
         subtitle="Select compatible available equipment and new slot; agreed rate stays unchanged"
       >
         <form onSubmit={onReschedule} className="space-y-4">
@@ -384,18 +397,19 @@ export default function MaintenancePage() {
               <option value="">Select compatible available machine</option>
               {compatibleEquipment.map((eq) => (
                 <option key={eq.id} value={eq.id}>
-                  {eq.name} ({eq.billing_unit})
+                  {eq.name}
                 </option>
               ))}
             </select>
           </InputField>
-          <InputField label="Operator">
+          <InputField label="Operator" required>
             <select
+              required
               value={reschedForm.operator_id}
               onChange={(e) => setReschedForm({ ...reschedForm, operator_id: e.target.value })}
               className={inputCls}
             >
-              <option value="">Unassigned</option>
+              <option value="">Select operator</option>
               {operators
                 .filter((o) => o.active)
                 .map((op) => (

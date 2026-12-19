@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { Plus, Fuel, Droplets, IndianRupee, Loader2 } from 'lucide-react';
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip } from 'recharts';
 import { apiRequest, ApiError } from '@/lib/api';
-import { formatDateTime, formatINR, rupeesToPaise } from '@/lib/format';
+import { formatDateTime, formatINR } from '@/lib/format';
 import { useAuth } from '@/context/AuthContext';
 import { useToast } from '@/context/ToastContext';
 import type { Equipment, FuelLog, FuelSummary, Job } from '@/types';
@@ -23,7 +23,7 @@ import {
 } from '@/components/ui';
 
 export default function FuelPage() {
-  const { isOffice, isOperator } = useAuth();
+  const { isManager, isOffice, isOperator } = useAuth();
   const toast = useToast();
   const [logs, setLogs] = useState<FuelLog[]>([]);
   const [summary, setSummary] = useState<FuelSummary | null>(null);
@@ -35,7 +35,7 @@ export default function FuelPage() {
 
   const [open, setOpen] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [form, setForm] = useState({ equipment_id: '', job_id: '', litres: '', cost_rupees: '', notes: '' });
+  const [form, setForm] = useState({ equipment_id: '', job_id: '', litres: '', cost_rupees: '', meter: '', notes: '' });
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -73,11 +73,12 @@ export default function FuelPage() {
       await apiRequest('/api/fuel-logs', {
         method: 'POST',
         body: {
-          equipment_id: Number(form.equipment_id),
-          job_id: form.job_id ? Number(form.job_id) : null,
-          litres: Number(form.litres),
-          cost_paise: rupeesToPaise(form.cost_rupees),
-          notes: form.notes.trim() || null,
+          equipmentId: form.equipment_id,
+          jobId: form.job_id || null,
+          quantityLiters: Number(form.litres),
+          totalCost: Number(form.cost_rupees),
+          meterReading: Number(form.meter),
+          remarks: form.notes.trim() || null,
         },
       });
       toast.success('Fuel log recorded');
@@ -109,18 +110,28 @@ export default function FuelPage() {
         title="Fuel Logs & Diesel Costs"
         subtitle="Track diesel refills per machine and job with strict equipment-job validation"
         actions={
-          <button
-            type="button"
-            onClick={() => {
-              const firstEq = equipment[0]?.id || '';
-              setForm({ equipment_id: firstEq, job_id: '', litres: '', cost_rupees: '', notes: '' });
-              setOpen(true);
-            }}
-            className={btnPrimary}
-          >
-            <Plus className="w-4 h-4" />
-            Record Fuel Refill
-          </button>
+          (isManager || isOperator) && (
+            <button
+              type="button"
+              onClick={() => {
+                // Operators pick from the machines they have jobs on
+                const first = equipment.find((eq) => isManager || jobs.some((j) => j.equipment_id === eq.id));
+                setForm({
+                  equipment_id: first?.id || '',
+                  job_id: '',
+                  litres: '',
+                  cost_rupees: '',
+                  meter: first?.engine_hours || '',
+                  notes: '',
+                });
+                setOpen(true);
+              }}
+              className={btnPrimary}
+            >
+              <Plus className="w-4 h-4" />
+              Record Fuel Refill
+            </button>
+          )
         }
       />
 
@@ -189,7 +200,7 @@ export default function FuelPage() {
                         <td className="px-6 py-3.5 text-xs text-slate-600 whitespace-nowrap">{formatDateTime(fl.filled_at)}</td>
                         <td className="px-4 py-3.5 font-medium text-slate-900">{fl.equipment_name}</td>
                         <td className="px-4 py-3.5 text-xs text-slate-600">
-                          {fl.job_id ? `Job #${fl.job_id}${fl.farmer_name ? ` (${fl.farmer_name})` : ''}` : 'General'}
+                          {fl.job_code || 'General'}
                         </td>
                         <td className="px-4 py-3.5 text-right tabular-nums text-slate-800">{Number(fl.litres).toFixed(2)} L</td>
                         <td className="px-4 py-3.5 text-right tabular-nums text-xs text-slate-500">
@@ -220,7 +231,14 @@ export default function FuelPage() {
             <select
               required
               value={form.equipment_id}
-              onChange={(e) => setForm({ ...form, equipment_id: e.target.value, job_id: '' })}
+              onChange={(e) =>
+                setForm({
+                  ...form,
+                  equipment_id: e.target.value,
+                  job_id: '',
+                  meter: equipment.find((eq) => eq.id === e.target.value)?.engine_hours || '',
+                })
+              }
               className={inputCls}
             >
               <option value="">Select equipment</option>
@@ -241,12 +259,12 @@ export default function FuelPage() {
               <option value="">{isOperator ? 'Select your job' : 'General / Tank Refill'}</option>
               {matchingJobs.map((j) => (
                 <option key={j.id} value={j.id}>
-                  Job #{j.id} — {j.farmer_name} (Bk #{j.booking_id})
+                  {j.code} — {j.farmer_name} ({j.booking_code})
                 </option>
               ))}
             </select>
           </InputField>
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <InputField label="Litres" required>
               <input
                 required
@@ -269,6 +287,17 @@ export default function FuelPage() {
                 onChange={(e) => setForm({ ...form, cost_rupees: e.target.value })}
                 className={inputCls}
                 placeholder="3372.50"
+              />
+            </InputField>
+            <InputField label="Engine Meter (hrs)" required>
+              <input
+                required
+                type="number"
+                step="0.01"
+                min="0"
+                value={form.meter}
+                onChange={(e) => setForm({ ...form, meter: e.target.value })}
+                className={inputCls}
               />
             </InputField>
           </div>

@@ -1,4 +1,4 @@
-import { query, queryOne, withTransaction } from '../config/db';
+import { DbClient, query, queryOne, withTransaction } from '../config/db';
 import { AllocationStatus, EquipmentStatus, NotificationType } from '../types/enums';
 import { generateDocumentCode } from '../utils/codeGenerator';
 import { BadRequestError, ConflictError, NotFoundError } from '../utils/errors';
@@ -12,17 +12,19 @@ const UNALLOCATABLE_STATUSES: string[] = [
 ];
 
 export const schedulingService = {
-  async getTravelMinutes(fromVillageId: string | null, toVillageId: string): Promise<number> {
+  async getTravelMinutes(client: DbClient, fromVillageId: string | null, toVillageId: string): Promise<number> {
     if (!fromVillageId || fromVillageId === toVillageId) return 0;
     const pair = await queryOne<{ estimated_minutes: number }>(
       'SELECT estimated_minutes FROM village_travel_times WHERE from_village_id = $1 AND to_village_id = $2',
       [fromVillageId, toVillageId],
+      client,
     );
     if (pair) return pair.estimated_minutes;
 
     const dest = await queryOne<{ default_travel_mins: number }>(
       'SELECT default_travel_mins FROM villages WHERE id = $1',
       [toVillageId],
+      client,
     );
     if (dest) return dest.default_travel_mins;
     return settingsService.getNumber('scheduling.default_travel_buffer_mins', 20);
@@ -165,7 +167,7 @@ export const schedulingService = {
         client,
       );
       const originVillageId = prevAlloc?.village_id ?? eqRow.current_village_id;
-      const travelBefore = await this.getTravelMinutes(originVillageId, booking.village_id);
+      const travelBefore = await this.getTravelMinutes(client, originVillageId, booking.village_id);
 
       const nextAlloc = await queryOne<{ village_id: string }>(
         `SELECT b.village_id FROM booking_allocations ba
@@ -175,7 +177,7 @@ export const schedulingService = {
         [data.equipmentId, end],
         client,
       );
-      const travelAfter = nextAlloc ? await this.getTravelMinutes(booking.village_id, nextAlloc.village_id) : 0;
+      const travelAfter = nextAlloc ? await this.getTravelMinutes(client, booking.village_id, nextAlloc.village_id) : 0;
 
       const blockedStart = new Date(start.getTime() - travelBefore * 60000);
       const blockedEnd = new Date(end.getTime() + travelAfter * 60000);
@@ -262,6 +264,7 @@ export const schedulingService = {
     const operatorId = data.operatorId ?? existing.operator_id;
     const start = new Date(data.scheduledStart);
     const end = new Date(data.scheduledEnd);
+    if (end <= start) throw new BadRequestError('scheduledEnd must be after scheduledStart');
 
     return withTransaction(async (client) => {
       await query(
@@ -289,6 +292,21 @@ export const schedulingService = {
         [updated.id, equipmentId, operatorId, allocationId],
         client,
       );
+
+      if (equipmentId !== existing.equipment_id) {
+        await query(
+          `UPDATE equipment e SET status = 'AVAILABLE', updated_at = NOW()
+           WHERE e.id = $1 AND e.status = 'RESERVED'
+             AND NOT EXISTS (SELECT 1 FROM booking_allocations ba WHERE ba.equipment_id = e.id AND ba.status = 'ACTIVE')`,
+          [existing.equipment_id],
+          client,
+        );
+        await query(
+          `UPDATE equipment SET status = 'RESERVED', updated_at = NOW() WHERE id = $1 AND status = 'AVAILABLE'`,
+          [equipmentId],
+          client,
+        );
+      }
 
       await auditService.log(
         {

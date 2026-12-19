@@ -1,5 +1,6 @@
 import { query, queryOne, withTransaction } from '../config/db';
-import { BookingStatus, NotificationType } from '../types/enums';
+import { BookingStatus, NotificationType, RoleName } from '../types/enums';
+import { AuthUser } from '../types';
 import { generateDocumentCode } from '../utils/codeGenerator';
 import { getSeasonFromDate } from '../utils/date';
 import { BadRequestError, NotFoundError } from '../utils/errors';
@@ -58,18 +59,31 @@ export const bookingService = {
   },
 
   async createRateCard(data: any, actorId: string) {
-    const rc = await queryOne<any>(
-      `INSERT INTO rate_cards (rental_service_id, farmer_group_id, billing_unit, rate_amount, deposit_amount, effective_from, effective_to, notes)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
-       RETURNING *`,
-      [
-        data.rentalServiceId, data.farmerGroupId ?? null, data.billingUnit,
-        data.rateAmount, data.depositAmount ?? 0,
-        data.effectiveFrom ? new Date(data.effectiveFrom) : new Date(),
-        data.effectiveTo ? new Date(data.effectiveTo) : null,
-        data.notes ?? null,
-      ],
-    );
+    const effectiveFrom = data.effectiveFrom ? new Date(data.effectiveFrom) : null;
+    const rc = await withTransaction(async (client) => {
+      // A permanent rate that starts now replaces the current one
+      if (!data.effectiveTo && (!effectiveFrom || effectiveFrom <= new Date())) {
+        await query(
+          `UPDATE rate_cards SET is_active = false, updated_at = NOW()
+           WHERE rental_service_id = $1 AND farmer_group_id IS NOT DISTINCT FROM $2::uuid
+             AND is_active = true AND effective_from <= NOW()`,
+          [data.rentalServiceId, data.farmerGroupId ?? null],
+          client,
+        );
+      }
+      return queryOne<any>(
+        `INSERT INTO rate_cards (rental_service_id, farmer_group_id, billing_unit, rate_amount, deposit_amount, effective_from, effective_to, notes)
+         VALUES ($1,$2,$3,$4,$5,COALESCE($6,NOW()),$7,$8)
+         RETURNING *`,
+        [
+          data.rentalServiceId, data.farmerGroupId ?? null, data.billingUnit,
+          data.rateAmount, data.depositAmount ?? 0, effectiveFrom,
+          data.effectiveTo ? new Date(data.effectiveTo) : null,
+          data.notes ?? null,
+        ],
+        client,
+      );
+    });
     await auditService.log({
       userId: actorId, action: 'CREATE_RATE_CARD', entityType: 'RATE_CARD', entityId: rc?.id,
       newValues: { rateAmount: toNum(rc?.rate_amount), farmerGroupId: rc?.farmer_group_id },
@@ -172,10 +186,20 @@ export const bookingService = {
     return booking;
   },
 
-  async listBookings(params: Record<string, unknown>) {
+  async listBookings(params: Record<string, unknown>, user: AuthUser) {
     const { page, limit, skip } = parsePagination(params);
     const conds: string[] = [];
     const values: unknown[] = [];
+    if (user.role === RoleName.OPERATOR) {
+      // Operators only see the bookings assigned to them
+      values.push(user.operatorId ?? null);
+      conds.push(`EXISTS (SELECT 1 FROM booking_allocations ba WHERE ba.booking_id = b.id AND ba.operator_id = $${values.length} AND ba.status <> 'CANCELLED')`);
+    }
+    if (params.needsRescheduling === 'true') {
+      conds.push(`b.status IN ('SCHEDULED', 'IN_PROGRESS') AND EXISTS (
+        SELECT 1 FROM booking_allocations ba JOIN equipment eq ON eq.id = ba.equipment_id
+        WHERE ba.booking_id = b.id AND ba.status = 'ACTIVE' AND eq.status IN ('UNDER_MAINTENANCE', 'OUT_OF_SERVICE'))`);
+    }
     if (typeof params.farmerId === 'string') { values.push(params.farmerId); conds.push(`b.farmer_id = $${values.length}`); }
     if (typeof params.villageId === 'string') { values.push(params.villageId); conds.push(`b.village_id = $${values.length}`); }
     if (typeof params.status === 'string') { values.push(params.status); conds.push(`b.status = $${values.length}`); }
@@ -196,6 +220,11 @@ export const bookingService = {
               b.field_area_acres AS "fieldAreaAcres", b.crop_type AS "cropType", b.season,
               b.billing_unit AS "billingUnit", b.agreed_rate AS "agreedRate", b.rate_source AS "rateSource",
               b.status, b.priority_score AS "priorityScore", b.is_priority_overridden AS "isPriorityOverridden",
+              b.special_instructions AS "specialInstructions", b.created_at AS "createdAt",
+              ba.id AS "allocationId", ba.scheduled_start AS "scheduledStart", ba.scheduled_end AS "scheduledEnd",
+              e.id AS "equipmentId", e.name AS "equipmentName", e.status AS "equipmentStatus", c.name AS "categoryName",
+              o.id AS "operatorId", o.full_name AS "operatorName",
+              j.id AS "jobId", j.status AS "jobStatus",
               json_build_object('id', f.id, 'farmerCode', f.farmer_code, 'fullName', f.full_name, 'mobileNumber', f.mobile_number) AS farmer,
               json_build_object('id', fld.id, 'name', fld.name, 'areaAcres', fld.area_acres) AS field,
               json_build_object('id', v.id, 'name', v.name) AS village,
@@ -205,8 +234,19 @@ export const bookingService = {
        JOIN fields fld ON fld.id = b.field_id
        JOIN villages v ON v.id = b.village_id
        JOIN rental_services rs ON rs.id = b.rental_service_id
+       JOIN equipment_categories c ON c.id = rs.equipment_category_id
+       LEFT JOIN LATERAL (
+         SELECT * FROM booking_allocations
+         WHERE booking_id = b.id AND status <> 'CANCELLED' ORDER BY created_at DESC LIMIT 1
+       ) ba ON true
+       LEFT JOIN equipment e ON e.id = COALESCE(ba.equipment_id, b.requested_equipment_id)
+       LEFT JOIN operators o ON o.id = COALESCE(ba.operator_id, b.preferred_operator_id)
+       LEFT JOIN jobs j ON j.allocation_id = ba.id
        ${where}
-       ORDER BY b.priority_score DESC, b.required_date ASC
+       ORDER BY b.status IN ('COMPLETED', 'CANCELLED'),
+                CASE WHEN b.status NOT IN ('COMPLETED', 'CANCELLED') THEN b.priority_score END DESC,
+                CASE WHEN b.status NOT IN ('COMPLETED', 'CANCELLED') THEN b.required_date END ASC,
+                b.required_date DESC, b.booking_code DESC
        LIMIT $${values.length - 1} OFFSET $${values.length}`,
       values,
     );
@@ -325,6 +365,11 @@ export const bookingService = {
     );
     if (!existing) throw new NotFoundError('Booking not found');
     if (existing.status === BookingStatus.COMPLETED) throw new BadRequestError('Completed booking cannot be cancelled');
+    const started = await queryOne(
+      `SELECT id FROM jobs WHERE booking_id = $1 AND status NOT IN ('ASSIGNED', 'CANCELLED')`,
+      [id],
+    );
+    if (started) throw new BadRequestError('Work on this booking has already started, so it cannot be cancelled');
 
     const cancelled = await withTransaction(async (client) => {
       const allocs = await query<{ equipment_id: string }>(

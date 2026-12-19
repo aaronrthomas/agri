@@ -7,7 +7,7 @@ import { apiRequest, ApiError } from '@/lib/api';
 import { formatDateTime, formatINR } from '@/lib/format';
 import { useAuth } from '@/context/AuthContext';
 import { useToast } from '@/context/ToastContext';
-import type { Booking, Job } from '@/types';
+import type { Job } from '@/types';
 import {
   PageHeader,
   Card,
@@ -23,18 +23,21 @@ import {
 } from '@/components/ui';
 
 export default function JobsPage() {
-  const { isManager, isOffice } = useAuth();
+  const { isManager, isOffice, isOperator } = useAuth();
+  const canWork = isManager || isOperator;
   const toast = useToast();
-  const [ongoing, setOngoing] = useState<Booking[]>([]);
   const [jobs, setJobs] = useState<Job[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
+  // Start job modal
+  const [startTarget, setStartTarget] = useState<Job | null>(null);
+  const [startMeter, setStartMeter] = useState('');
+
   // Complete job modal
-  const [completeTarget, setCompleteTarget] = useState<Booking | null>(null);
+  const [completeTarget, setCompleteTarget] = useState<Job | null>(null);
   const [saving, setSaving] = useState(false);
   const [form, setForm] = useState({
-    start_meter: '',
     end_meter: '',
     area_acres: '',
     downtime_hours: '0',
@@ -55,12 +58,7 @@ export default function JobsPage() {
     setLoading(true);
     setError(null);
     try {
-      const [activeBookings, completedJobs] = await Promise.all([
-        apiRequest<Booking[]>('/api/bookings?status=in_progress'),
-        apiRequest<Job[]>('/api/jobs'),
-      ]);
-      setOngoing(activeBookings);
-      setJobs(completedJobs);
+      setJobs(await apiRequest<Job[]>('/api/jobs'));
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Failed to load jobs');
     } finally {
@@ -72,52 +70,90 @@ export default function JobsPage() {
     load();
   }, [load]);
 
-  const openComplete = (bk: Booking) => {
-    setCompleteTarget(bk);
+  const openStart = (job: Job) => {
+    setStartTarget(job);
+    setStartMeter(String(Number(job.equipment_meter)));
+  };
+
+  // The Start button on the Bookings page links here as /jobs?start=<job id>
+  useEffect(() => {
+    const id = new URLSearchParams(window.location.search).get('start');
+    const job = jobs.find((j) => j.id === id && j.status === 'assigned');
+    if (!job) return;
+    openStart(job);
+    window.history.replaceState(null, '', '/jobs');
+  }, [jobs]);
+
+  const onStart = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!startTarget) return;
+    setSaving(true);
+    try {
+      await apiRequest(`/api/jobs/${startTarget.id}/start`, {
+        method: 'POST',
+        body: { startHourMeter: Number(startMeter) },
+      });
+      toast.success('Job started');
+      setStartTarget(null);
+      load();
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : 'Failed to start job');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const openComplete = (job: Job) => {
+    setCompleteTarget(job);
     setForm({
-      start_meter: '',
       end_meter: '',
-      area_acres: bk.field_area_acres ? String(Number(bk.field_area_acres)) : '',
+      area_acres: job.field_area_acres ? String(Number(job.field_area_acres)) : '',
       downtime_hours: '0',
       farmer_confirmed: false,
       notes: '',
     });
   };
 
+  // Invoices are issued from the Invoices page, where a discount can be added
+  const confirmByFarmer = (jobId: string) =>
+    apiRequest(`/api/jobs/${jobId}/confirm`, {
+      method: 'POST',
+      body: { status: 'APPROVED', autoGenerateInvoice: false },
+    });
+
   const onComplete = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!completeTarget) return;
-    const sm = Number(form.start_meter);
-    const em = Number(form.end_meter);
-    const dt = Number(form.downtime_hours || 0);
-    if (em < sm) {
+    const worked = Number(form.end_meter) - Number(completeTarget.start_meter);
+    const downtime = Number(form.downtime_hours || 0);
+    if (worked < 0) {
       toast.error('End meter must be greater than or equal to start meter');
       return;
     }
-    if (dt > em - sm) {
+    if (downtime > worked) {
       toast.error('Downtime cannot exceed total meter difference');
       return;
     }
     setSaving(true);
     try {
-      await apiRequest(`/api/jobs/${completeTarget.id}/complete`, {
+      await apiRequest(`/api/jobs/${completeTarget.id}/submit`, {
         method: 'POST',
         body: {
-          start_meter: sm,
-          end_meter: em,
-          area_acres: form.area_acres ? Number(form.area_acres) : undefined,
-          downtime_hours: dt,
-          farmer_confirmed: form.farmer_confirmed,
-          notes: form.notes.trim() || null,
+          endHourMeter: Number(form.end_meter),
+          completedAreaValue: Number(form.area_acres || 0),
+          completedAreaUnit: 'ACRE',
+          downtimeMinutes: Math.round(downtime * 60),
+          operatorRemarks: form.notes.trim() || null,
         },
       });
-      toast.success('Job completed and equipment meter updated!');
       setCompleteTarget(null);
-      load();
+      if (form.farmer_confirmed) await confirmByFarmer(completeTarget.id);
+      toast.success('Job completed and equipment meter updated!');
     } catch (err) {
       toast.error(err instanceof ApiError ? err.message : 'Failed to complete job');
     } finally {
       setSaving(false);
+      load();
     }
   };
 
@@ -129,12 +165,12 @@ export default function JobsPage() {
       await apiRequest(`/api/jobs/${editTarget.id}`, {
         method: 'PATCH',
         body: {
-          farmer_confirmed: editForm.farmer_confirmed,
-          area_acres: editForm.area_acres ? Number(editForm.area_acres) : null,
-          downtime_hours: Number(editForm.downtime_hours || 0),
-          notes: editForm.notes.trim() || null,
+          completedAreaAcres: editForm.area_acres ? Number(editForm.area_acres) : undefined,
+          downtimeMinutes: Math.round(Number(editForm.downtime_hours || 0) * 60),
+          operatorRemarks: editForm.notes.trim() || null,
         },
       });
+      if (editForm.farmer_confirmed && !editTarget.farmer_confirmed) await confirmByFarmer(editTarget.id);
       toast.success('Job record updated');
       setEditTarget(null);
       load();
@@ -147,8 +183,12 @@ export default function JobsPage() {
 
   const previewBillableHours = Math.max(
     0,
-    Number(form.end_meter || 0) - Number(form.start_meter || 0) - Number(form.downtime_hours || 0)
+    Number(form.end_meter || 0) - Number(completeTarget?.start_meter || 0) - Number(form.downtime_hours || 0)
   );
+
+  const assigned = jobs.filter((j) => j.status === 'assigned');
+  const ongoing = jobs.filter((j) => j.status === 'in_progress');
+  const completed = jobs.filter((j) => ['submitted', 'confirmed', 'disputed', 'completed'].includes(j.status));
 
   return (
     <div className="space-y-6">
@@ -163,51 +203,73 @@ export default function JobsPage() {
         <ErrorState message={error} onRetry={load} />
       ) : (
         <>
-          {/* Ongoing jobs */}
-          <Card className="p-5">
-            <div className="flex items-center gap-2 mb-4">
-              <PlayCircle className="w-5 h-5 text-sky-600" />
-              <h2 className="font-semibold text-slate-900">Ongoing Field Jobs ({ongoing.length})</h2>
-            </div>
-            {ongoing.length === 0 ? (
-              <p className="text-sm text-slate-500 py-4">No bookings currently in progress.</p>
-            ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {ongoing.map((bk) => (
-                  <div key={bk.id} className="rounded-xl border border-sky-200 bg-sky-50/40 p-4 flex flex-col justify-between gap-3">
-                    <div>
-                      <div className="flex items-start justify-between gap-2">
-                        <div>
-                          <p className="font-semibold text-slate-900">
-                            Booking #{bk.id} · {bk.equipment_name}
-                          </p>
-                          <p className="text-xs text-slate-600 mt-0.5">
-                            {bk.farmer_name} ({bk.farmer_village}) · Operator: {bk.operator_name || 'Unassigned'}
-                          </p>
-                        </div>
-                        <StatusBadge status="in_progress" />
-                      </div>
-                      <p className="text-xs text-slate-500 mt-2">
-                        Rate locked: <span className="font-semibold text-slate-800">{formatINR(bk.agreed_rate_paise, true)}/{bk.agreed_billing_unit}</span>
-                      </p>
-                    </div>
-                    <button type="button" onClick={() => openComplete(bk)} className={`${btnPrimary} w-full sm:w-auto self-start text-xs`}>
-                      <ClipboardCheck className="w-4 h-4" />
-                      Complete Job &amp; Record Meter
-                    </button>
-                  </div>
-                ))}
+          {/* Jobs waiting to start, and jobs being worked on */}
+          {[
+            { title: 'Ongoing Field Jobs', rows: ongoing, empty: 'No jobs currently in progress.' },
+            { title: 'Scheduled Jobs', rows: assigned, empty: 'No confirmed bookings waiting to start.' },
+          ].map((section) => (
+            <Card key={section.title} className="p-5">
+              <div className="flex items-center gap-2 mb-4">
+                <PlayCircle className="w-5 h-5 text-sky-600" />
+                <h2 className="font-semibold text-slate-900">
+                  {section.title} ({section.rows.length})
+                </h2>
               </div>
-            )}
-          </Card>
+              {section.rows.length === 0 ? (
+                <p className="text-sm text-slate-500 py-4">{section.empty}</p>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  {section.rows.map((j) => (
+                    <div key={j.id} className="rounded-xl border border-sky-200 bg-sky-50/40 p-4 flex flex-col justify-between gap-3">
+                      <div>
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <p className="font-semibold text-slate-900">
+                              {j.code} · {j.equipment_name}
+                            </p>
+                            <p className="text-xs text-slate-600 mt-0.5">
+                              {j.farmer_name} ({j.farmer_village}) · Operator: {j.operator_name}
+                            </p>
+                          </div>
+                          <StatusBadge status={j.status === 'assigned' ? 'confirmed' : 'in_progress'} />
+                        </div>
+                        <p className="text-xs text-slate-500 mt-2">
+                          {formatDateTime(j.start_at)} · Rate:{' '}
+                          <span className="font-semibold text-slate-800">
+                            {formatINR(j.agreed_rate_paise, true)}/{j.agreed_billing_unit}
+                          </span>
+                        </p>
+                      </div>
+                      {j.status === 'assigned' && j.equipment_status !== 'available' ? (
+                        <p className="text-xs font-medium text-rose-700">
+                          This machine is out of service. Reschedule the booking first.
+                        </p>
+                      ) : (
+                        canWork && (
+                          <button
+                            type="button"
+                            onClick={() => (j.status === 'assigned' ? openStart(j) : openComplete(j))}
+                            className={`${btnPrimary} w-full sm:w-auto self-start text-xs`}
+                          >
+                            <ClipboardCheck className="w-4 h-4" />
+                            {j.status === 'assigned' ? 'Start Job' : 'Complete Job & Record Meter'}
+                          </button>
+                        )
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </Card>
+          ))}
 
           {/* Completed jobs */}
           <Card className="overflow-hidden">
             <div className="px-6 py-4 border-b border-slate-100">
-              <h2 className="font-semibold text-slate-900">Completed Jobs ({jobs.length})</h2>
+              <h2 className="font-semibold text-slate-900">Completed Jobs ({completed.length})</h2>
               <p className="text-xs text-slate-500">Farmer confirmation is required before an invoice can be issued</p>
             </div>
-            {jobs.length === 0 ? (
+            {completed.length === 0 ? (
               <EmptyState title="No completed jobs yet" description="Complete an in-progress booking to generate verified work records." />
             ) : (
               <div className="overflow-x-auto">
@@ -224,11 +286,11 @@ export default function JobsPage() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {jobs.map((j) => (
+                    {completed.map((j) => (
                       <tr key={j.id} className="hover:bg-emerald-50/30">
                         <td className="px-5 py-3.5 whitespace-nowrap">
-                          <p className="font-semibold text-slate-900">Job #{j.id}</p>
-                          <p className="text-xs text-slate-500">Bk #{j.booking_id} · {formatDateTime(j.completed_at)}</p>
+                          <p className="font-semibold text-slate-900">{j.code}</p>
+                          <p className="text-xs text-slate-500">{j.booking_code} · {formatDateTime(j.completed_at)}</p>
                         </td>
                         <td className="px-4 py-3.5">
                           <p className="font-medium text-slate-900">{j.farmer_name}</p>
@@ -246,7 +308,7 @@ export default function JobsPage() {
                               ? `${Number(j.area_acres).toFixed(2)} acres`
                               : 'Missing area'
                             : j.agreed_billing_unit === 'hour'
-                            ? `${Number(j.billable_hours ?? 0).toFixed(2)} hrs`
+                            ? `${Number(j.billable_hours).toFixed(2)} hrs`
                             : 'Day-based'}
                         </td>
                         <td className="px-4 py-3.5">
@@ -265,7 +327,7 @@ export default function JobsPage() {
                               className="inline-flex items-center gap-1 text-xs font-medium text-emerald-700 hover:underline"
                             >
                               <FileText className="w-3.5 h-3.5" />
-                              Inv #{j.invoice_id} ({formatINR(j.invoice_total_paise, true)})
+                              {j.invoice_code} ({formatINR(j.invoice_total_paise, true)})
                             </Link>
                           ) : (
                             <div className="inline-flex items-center gap-2">
@@ -304,26 +366,49 @@ export default function JobsPage() {
         </>
       )}
 
+      {/* Start Job Modal */}
+      <Modal
+        open={Boolean(startTarget)}
+        onClose={() => setStartTarget(null)}
+        title={`Start Job ${startTarget?.code}`}
+        subtitle={startTarget ? `${startTarget.equipment_name} · ${startTarget.farmer_name}` : undefined}
+      >
+        <form onSubmit={onStart} className="space-y-4">
+          <InputField label="Start Meter (hrs)" required>
+            <input
+              required
+              type="number"
+              step="0.01"
+              min="0"
+              value={startMeter}
+              onChange={(e) => setStartMeter(e.target.value)}
+              className={inputCls}
+            />
+          </InputField>
+          <p className="text-xs text-slate-500">Check this against the machine. Billing starts from this reading.</p>
+          <div className="flex justify-end gap-2 pt-2">
+            <button type="button" onClick={() => setStartTarget(null)} className={btnSecondary}>
+              Cancel
+            </button>
+            <button type="submit" disabled={saving} className={btnPrimary}>
+              {saving && <Loader2 className="w-4 h-4 animate-spin" />}
+              Start Job
+            </button>
+          </div>
+        </form>
+      </Modal>
+
       {/* Complete Job Modal */}
       <Modal
         open={Boolean(completeTarget)}
         onClose={() => setCompleteTarget(null)}
-        title={`Complete Job — Booking #${completeTarget?.id}`}
+        title={`Complete Job ${completeTarget?.code}`}
         subtitle={completeTarget ? `${completeTarget.equipment_name} · ${completeTarget.farmer_name}` : undefined}
       >
         <form onSubmit={onComplete} className="space-y-4">
           <div className="grid grid-cols-2 gap-4">
-            <InputField label="Start Meter (hrs)" required>
-              <input
-                required
-                type="number"
-                step="0.01"
-                min="0"
-                value={form.start_meter}
-                onChange={(e) => setForm({ ...form, start_meter: e.target.value })}
-                className={inputCls}
-                placeholder="100.0"
-              />
+            <InputField label="Start Meter (hrs)">
+              <input disabled value={Number(completeTarget?.start_meter ?? 0)} className={inputCls} />
             </InputField>
             <InputField label="End Meter (hrs)" required>
               <input
@@ -334,7 +419,6 @@ export default function JobsPage() {
                 value={form.end_meter}
                 onChange={(e) => setForm({ ...form, end_meter: e.target.value })}
                 className={inputCls}
-                placeholder="105.5"
               />
             </InputField>
           </div>
@@ -363,7 +447,7 @@ export default function JobsPage() {
             </InputField>
           </div>
 
-          {completeTarget?.agreed_billing_unit === 'hour' && form.start_meter && form.end_meter && (
+          {completeTarget?.agreed_billing_unit === 'hour' && form.end_meter && (
             <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-3.5 py-2.5 text-xs text-emerald-900">
               Calculated billable hours: <strong>{previewBillableHours.toFixed(2)} hrs</strong>
               {completeTarget.agreed_rate_paise && (
@@ -406,7 +490,7 @@ export default function JobsPage() {
       <Modal
         open={Boolean(editTarget)}
         onClose={() => setEditTarget(null)}
-        title={`Verify Job #${editTarget?.id}`}
+        title={`Verify Job ${editTarget?.code}`}
         subtitle="Only unbilled jobs can be verified or adjusted"
       >
         <form onSubmit={onUpdateJob} className="space-y-4">
@@ -436,6 +520,7 @@ export default function JobsPage() {
             <input
               type="checkbox"
               checked={editForm.farmer_confirmed}
+              disabled={editTarget?.farmer_confirmed}
               onChange={(e) => setEditForm({ ...editForm, farmer_confirmed: e.target.checked })}
               className="rounded border-slate-300 text-emerald-700"
             />

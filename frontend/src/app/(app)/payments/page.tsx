@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import { Plus, IndianRupee, Wallet, CheckCircle2, Loader2 } from 'lucide-react';
-import { apiRequest, ApiError } from '@/lib/api';
+import { apiRequest, ApiError, toPaymentMethod } from '@/lib/api';
 import { formatDateTime, formatINR, labelize, rupeesToPaise } from '@/lib/format';
 import { useToast } from '@/context/ToastContext';
 import type { Invoice, Payment, PaymentMethod } from '@/types';
@@ -72,10 +72,11 @@ export default function PaymentsPage() {
       await apiRequest('/api/payments', {
         method: 'POST',
         body: {
-          invoice_id: Number(form.invoice_id),
-          amount_paise: amt,
-          method: form.method,
-          reference: form.reference.trim() || null,
+          farmerId: selectedInv?.farmer_id,
+          invoiceId: form.invoice_id,
+          amountPaid: amt / 100,
+          paymentMethod: toPaymentMethod(form.method),
+          transactionRef: form.reference.trim() || null,
         },
       });
       toast.success('Payment recorded!');
@@ -146,7 +147,7 @@ export default function PaymentsPage() {
                 <tr className="bg-slate-50/80 text-left text-xs font-semibold text-slate-500 uppercase tracking-wider">
                   <th className="px-6 py-3">Date</th>
                   <th className="px-4 py-3">Farmer</th>
-                  <th className="px-4 py-3">Invoice / Machine</th>
+                  <th className="px-4 py-3">Invoice / Payment</th>
                   <th className="px-4 py-3">Method</th>
                   <th className="px-4 py-3">Reference</th>
                   <th className="px-6 py-3 text-right">Amount</th>
@@ -161,8 +162,8 @@ export default function PaymentsPage() {
                       <p className="text-xs text-slate-500">{p.farmer_village}</p>
                     </td>
                     <td className="px-4 py-3.5 text-xs">
-                      <p className="font-medium text-slate-800">Invoice #{p.invoice_id}</p>
-                      <p className="text-slate-500">{p.equipment_name}</p>
+                      <p className="font-medium text-slate-800">{p.invoice_code || 'No invoice'}</p>
+                      <p className="text-slate-500">{p.code}</p>
                     </td>
                     <td className="px-4 py-3.5">
                       <StatusBadge status={p.method === 'upi' ? 'active' : 'service'} label={labelize(p.method)} />
@@ -197,7 +198,7 @@ export default function PaymentsPage() {
             >
               {unpaidInvoices.map((inv) => (
                 <option key={inv.id} value={inv.id}>
-                  Inv #{inv.id} — {inv.farmer_name} (Due: {formatINR(inv.outstanding_paise)})
+                  {inv.code} — {inv.farmer_name} (Due: {formatINR(inv.outstanding_paise)})
                 </option>
               ))}
             </select>

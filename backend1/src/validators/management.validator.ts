@@ -15,6 +15,9 @@ export const createMaintenanceSchema = z.object({
   mechanicPhone: z.string().max(20).optional().nullable(),
   meterReadingAtReport: z.coerce.number().min(0).optional().nullable(),
   markOutOfService: z.boolean().default(true),
+  laborCost: z.coerce.number().min(0).default(0),
+  /** The work is already finished, so the record is saved as completed */
+  completed: z.boolean().default(false),
 });
 
 export const updateMaintenanceSchema = z.object({

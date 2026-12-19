@@ -86,6 +86,12 @@ export const submitJobSchema = z.object({
   operatorRemarks: z.string().optional().nullable(),
 });
 
+export const updateJobSchema = z.object({
+  completedAreaAcres: z.coerce.number().positive().optional(),
+  downtimeMinutes: z.coerce.number().int().min(0).optional(),
+  operatorRemarks: z.string().optional().nullable(),
+});
+
 export const farmerConfirmationSchema = z.object({
   status: z.nativeEnum(ConfirmationStatus),
   disputeReason: z.string().optional().nullable(),

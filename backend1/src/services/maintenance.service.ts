@@ -108,6 +108,44 @@ async function maintenanceForPartUse(client: DbClient, equipmentId: string, rema
   return created!.id;
 }
 
+/** A finished repair puts the machine back to work. A finished service sets the next due reading. */
+async function finishMaintenance(client: DbClient, equipmentId: string, type: string) {
+  if (type === 'REPAIR') {
+    await query(
+      `UPDATE maintenance_records SET status = 'COMPLETED', completion_date = NOW(), updated_at = NOW()
+       WHERE equipment_id = $1 AND status NOT IN ('COMPLETED', 'CANCELLED')`,
+      [equipmentId],
+      client,
+    );
+    await query(
+      `UPDATE equipment e
+       SET status = CASE
+             WHEN EXISTS (SELECT 1 FROM jobs j WHERE j.equipment_id = e.id AND j.status = 'IN_PROGRESS') THEN 'IN_USE'
+             WHEN EXISTS (SELECT 1 FROM booking_allocations ba WHERE ba.equipment_id = e.id AND ba.status = 'ACTIVE') THEN 'RESERVED'
+             ELSE 'AVAILABLE'
+           END::"EquipmentStatus",
+           updated_at = NOW()
+       WHERE e.id = $1 AND e.status = 'UNDER_MAINTENANCE'`,
+      [equipmentId],
+      client,
+    );
+  }
+  if (type === 'PREVENTIVE') {
+    await query(
+      `UPDATE equipment
+       SET last_service_date = NOW(), last_service_hours = hour_meter_reading,
+           next_service_due_hours = CASE
+             WHEN service_interval_hrs IS NULL THEN next_service_due_hours
+             ELSE hour_meter_reading + service_interval_hrs
+           END,
+           updated_at = NOW()
+       WHERE id = $1`,
+      [equipmentId],
+      client,
+    );
+  }
+}
+
 export const maintenanceService = {
   async listRecords(params: Record<string, unknown>) {
     const conds: string[] = [];
@@ -172,21 +210,27 @@ export const maintenanceService = {
 
     const record = await withTransaction(async (client) => {
       const code = await generateDocumentCode(client, 'MNT');
-      const status = data.assignedMechanic ? MaintenanceStatus.ASSIGNED : MaintenanceStatus.REPORTED;
+      const status = data.completed
+        ? MaintenanceStatus.COMPLETED
+        : data.assignedMechanic ? MaintenanceStatus.ASSIGNED : MaintenanceStatus.REPORTED;
+      const laborCost = data.laborCost ?? 0;
       const created = await queryOne<any>(
         `INSERT INTO maintenance_records (
            maintenance_code, equipment_id, maintenance_type, problem_description,
-           reported_by_id, assigned_mechanic, mechanic_phone, meter_reading_at_report, status
-         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *`,
+           reported_by_id, assigned_mechanic, mechanic_phone, meter_reading_at_report, status,
+           labor_cost, total_repair_cost, completion_date
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$10,CASE WHEN $11::boolean THEN NOW() END) RETURNING *`,
         [
           code, data.equipmentId, data.maintenanceType, data.problemDescription,
           actorId, data.assignedMechanic ?? null, data.mechanicPhone ?? null,
-          data.meterReadingAtReport ?? eq.hour_meter_reading, status,
+          data.meterReadingAtReport ?? eq.hour_meter_reading, status, laborCost, Boolean(data.completed),
         ],
         client,
       );
 
-      if (data.markOutOfService !== false) {
+      if (data.completed) {
+        await finishMaintenance(client, data.equipmentId, data.maintenanceType);
+      } else if (data.markOutOfService !== false) {
         await query(`UPDATE equipment SET status = 'UNDER_MAINTENANCE', updated_at = NOW() WHERE id = $1`, [data.equipmentId], client);
       }
 

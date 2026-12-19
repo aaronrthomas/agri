@@ -41,7 +41,9 @@ export const operatorService = {
               o.base_salary AS "baseSalary", o.hourly_wage AS "hourlyWage", o.daily_wage AS "dailyWage",
               o.is_available AS "isAvailable", o.joining_date AS "joiningDate",
               CASE WHEN e.id IS NOT NULL THEN json_build_object('id', e.id, 'equipmentCode', e.equipment_code, 'name', e.name, 'status', e.status) ELSE NULL END AS "defaultEquipment",
-              (SELECT COUNT(*)::int FROM jobs j WHERE j.operator_id = o.id) AS "jobsCount"
+              (SELECT COUNT(*)::int FROM jobs j WHERE j.operator_id = o.id) AS "jobsCount",
+              (SELECT COUNT(*)::int FROM jobs j WHERE j.operator_id = o.id AND j.status IN ('ASSIGNED', 'IN_PROGRESS')) AS "activeJobsCount",
+              (SELECT COUNT(*)::int FROM jobs j WHERE j.operator_id = o.id AND j.status = 'COMPLETED') AS "completedJobsCount"
        FROM operators o
        LEFT JOIN equipment e ON e.id = o.default_equipment_id
        ${where}

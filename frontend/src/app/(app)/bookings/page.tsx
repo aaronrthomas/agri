@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
 import {
   Plus,
   Search,
@@ -21,6 +22,7 @@ import {
   formatDateTime,
   formatINR,
   formatTime,
+  labelize,
   localInputToISO,
   toLocalDateTimeInput,
 } from '@/lib/format';
@@ -85,14 +87,13 @@ export default function BookingsPage() {
       operator_id: '',
       start_at: w.start,
       end_at: w.end,
-      group_name: '',
       notes: '',
     };
   });
 
   // Confirm with operator modal
   const [confirmTarget, setConfirmTarget] = useState<Booking | null>(null);
-  const [confirmOperatorId, setConfirmOperatorId] = useState('');
+  const [confirmForm, setConfirmForm] = useState({ equipment_id: '', operator_id: '' });
 
   // Reschedule modal
   const [reschedTarget, setReschedTarget] = useState<Booking | null>(null);
@@ -106,7 +107,7 @@ export default function BookingsPage() {
     setLoading(true);
     setError(null);
     try {
-      const qs = new URLSearchParams({ limit: '200' });
+      const qs = new URLSearchParams();
       if (search.trim()) qs.set('search', search.trim());
       if (statusFilter) qs.set('status', statusFilter);
 
@@ -123,7 +124,8 @@ export default function BookingsPage() {
       }
       const res = await Promise.all(reqs);
       setBookings(res[0] as Booking[]);
-      setEquipment(res[1] as Equipment[]);
+      // Small tools are rented out on the Tools page
+      setEquipment((res[1] as Equipment[]).filter((eq) => eq.service_id && !eq.is_small_tool));
       if (isOffice) {
         setFarmers(res[2] as Farmer[]);
         setFields(res[3] as Field[]);
@@ -145,24 +147,26 @@ export default function BookingsPage() {
     if (!form.equipment_id || !form.start_at || !form.end_at) return;
     setAvailMsg(null);
     try {
-      const s = encodeURIComponent(localInputToISO(form.start_at));
-      const e = encodeURIComponent(localInputToISO(form.end_at));
-      const eqRes = await apiRequest<{ available: boolean; status: string }>(
-        `/api/equipment/availability?equipment_id=${form.equipment_id}&start_at=${s}&end_at=${e}`
+      const qs = new URLSearchParams({
+        equipmentId: form.equipment_id,
+        startTime: localInputToISO(form.start_at),
+        endTime: localInputToISO(form.end_at),
+      });
+      if (form.operator_id) qs.set('operatorId', form.operator_id);
+      type Slot = { available: boolean; issue: string | null };
+      const res = await apiRequest<{ available: boolean; equipment: Slot; operator: Slot }>(
+        `/api/scheduling/availability?${qs.toString()}`
       );
-      let opOk = true;
-      let opText = 'No operator selected';
-      if (form.operator_id) {
-        const opRes = await apiRequest<{ available: boolean; active: boolean }>(
-          `/api/operators/availability?operator_id=${form.operator_id}&start_at=${s}&end_at=${e}`
-        );
-        opOk = opRes.available;
-        opText = opRes.available ? 'Operator is available' : opRes.active ? 'Operator has a conflicting booking' : 'Operator is inactive';
-      }
       setAvailMsg({
-        ok: eqRes.available && opOk,
-        equipment: eqRes.available ? 'Equipment is available for this slot' : `Equipment unavailable (${eqRes.status})`,
-        operator: opText,
+        ok: res.available,
+        equipment: res.equipment.available
+          ? 'Equipment is available for this slot'
+          : res.equipment.issue || 'Equipment is already booked in this slot',
+        operator: !form.operator_id
+          ? 'No operator selected'
+          : res.operator.available
+          ? 'Operator is available'
+          : res.operator.issue || 'Operator has a conflicting booking',
       });
     } catch (err) {
       toast.error(err instanceof ApiError ? err.message : 'Availability check failed');
@@ -171,14 +175,14 @@ export default function BookingsPage() {
 
   const openCreate = () => {
     const w = defaultWindow();
+    const farmerId = farmers[0]?.id || '';
     setForm({
-      farmer_id: farmers[0]?.id || '',
-      field_id: '',
+      farmer_id: farmerId,
+      field_id: fields.find((fl) => fl.farmer_id === farmerId)?.id || '',
       equipment_id: equipment.find((x) => x.status === 'available')?.id || equipment[0]?.id || '',
       operator_id: '',
       start_at: w.start,
       end_at: w.end,
-      group_name: '',
       notes: '',
     });
     setAvailMsg(null);
@@ -187,19 +191,25 @@ export default function BookingsPage() {
 
   const onCreate = async (e: React.FormEvent) => {
     e.preventDefault();
+    const minutes = (new Date(form.end_at).getTime() - new Date(form.start_at).getTime()) / 60000;
+    if (minutes < 30 || minutes > 1440) {
+      toast.error('A booking must be between 30 minutes and 24 hours long');
+      return;
+    }
     setSaving(true);
     try {
       await apiRequest('/api/bookings', {
         method: 'POST',
         body: {
-          farmer_id: Number(form.farmer_id),
-          field_id: form.field_id ? Number(form.field_id) : null,
-          equipment_id: Number(form.equipment_id),
-          operator_id: form.operator_id ? Number(form.operator_id) : null,
-          start_at: localInputToISO(form.start_at),
-          end_at: localInputToISO(form.end_at),
-          group_name: form.group_name.trim() || null,
-          notes: form.notes.trim() || null,
+          farmerId: form.farmer_id,
+          fieldId: form.field_id,
+          rentalServiceId: equipment.find((eq) => eq.id === form.equipment_id)?.service_id,
+          requestedEquipmentId: form.equipment_id,
+          preferredOperatorId: form.operator_id || null,
+          requiredDate: form.start_at.slice(0, 10),
+          preferredStartTime: localInputToISO(form.start_at),
+          estimatedDurationMins: minutes,
+          specialInstructions: form.notes.trim() || null,
         },
       });
       toast.success('Booking request created');
@@ -217,14 +227,17 @@ export default function BookingsPage() {
     if (!confirmTarget) return;
     setSaving(true);
     try {
-      await apiRequest(`/api/bookings/${confirmTarget.id}`, {
-        method: 'PATCH',
+      await apiRequest('/api/scheduling/allocate', {
+        method: 'POST',
         body: {
-          status: 'confirmed',
-          operator_id: confirmOperatorId ? Number(confirmOperatorId) : null,
+          bookingId: confirmTarget.id,
+          equipmentId: confirmForm.equipment_id,
+          operatorId: confirmForm.operator_id,
+          scheduledStart: confirmTarget.start_at,
+          scheduledEnd: confirmTarget.end_at,
         },
       });
-      toast.success('Booking confirmed and agreed rate locked!');
+      toast.success('Booking confirmed');
       setConfirmTarget(null);
       load();
     } catch (err) {
@@ -234,21 +247,14 @@ export default function BookingsPage() {
     }
   };
 
-  const onStart = async (bk: Booking) => {
-    try {
-      await apiRequest(`/api/bookings/${bk.id}`, { method: 'PATCH', body: { status: 'in_progress' } });
-      toast.success(`Booking #${bk.id} marked in progress`);
-      load();
-    } catch (err) {
-      toast.error(err instanceof ApiError ? err.message : 'Failed to start booking');
-    }
-  };
-
   const onCancelBooking = async () => {
     if (!cancelTarget) return;
     setCancelling(true);
     try {
-      await apiRequest(`/api/bookings/${cancelTarget.id}`, { method: 'PATCH', body: { status: 'cancelled' } });
+      await apiRequest(`/api/bookings/${cancelTarget.id}/cancel`, {
+        method: 'POST',
+        body: { reason: 'Cancelled from the bookings page' },
+      });
       toast.success('Booking cancelled');
       setCancelTarget(null);
       load();
@@ -264,7 +270,7 @@ export default function BookingsPage() {
     setReschedForm({
       start_at: toLocalDateTimeInput(bk.start_at),
       end_at: toLocalDateTimeInput(bk.end_at),
-      equipment_id: bk.equipment_id,
+      equipment_id: bk.needs_rescheduling ? '' : bk.equipment_id,
       operator_id: bk.operator_id || '',
     });
   };
@@ -274,13 +280,14 @@ export default function BookingsPage() {
     if (!reschedTarget) return;
     setSaving(true);
     try {
-      await apiRequest(`/api/bookings/${reschedTarget.id}/reschedule`, {
+      await apiRequest(`/api/scheduling/allocations/${reschedTarget.allocation_id}/reschedule`, {
         method: 'PATCH',
         body: {
-          start_at: localInputToISO(reschedForm.start_at),
-          end_at: localInputToISO(reschedForm.end_at),
-          equipment_id: Number(reschedForm.equipment_id),
-          operator_id: reschedForm.operator_id ? Number(reschedForm.operator_id) : null,
+          scheduledStart: localInputToISO(reschedForm.start_at),
+          scheduledEnd: localInputToISO(reschedForm.end_at),
+          equipmentId: reschedForm.equipment_id,
+          operatorId: reschedForm.operator_id,
+          reason: 'Rescheduled from the bookings page',
         },
       });
       toast.success('Booking rescheduled; agreed rate preserved!');
@@ -319,9 +326,9 @@ export default function BookingsPage() {
     });
   };
 
-  const compatibleEquipment = reschedTarget
-    ? equipment.filter((eq) => eq.status === 'available' && eq.billing_unit === reschedTarget.agreed_billing_unit)
-    : equipment;
+  // Machines of the booked type that can work
+  const machinesFor = (bk: Booking | null) =>
+    equipment.filter((eq) => eq.status === 'available' && eq.category === bk?.equipment_category);
 
   return (
     <div className="space-y-5">
@@ -352,7 +359,7 @@ export default function BookingsPage() {
                 Calendar
               </button>
             </div>
-            {isOffice && (
+            {isManager && (
               <button type="button" onClick={openCreate} className={btnPrimary}>
                 <Plus className="w-4 h-4" />
                 New Booking
@@ -386,7 +393,7 @@ export default function BookingsPage() {
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search by farmer, village, machine, operator or group..."
+            placeholder="Search by farmer, village, machine or operator..."
             className={`${inputCls} pl-9`}
           />
         </div>
@@ -511,8 +518,7 @@ export default function BookingsPage() {
                 {bookings.map((bk) => (
                   <tr key={bk.id} className={`hover:bg-emerald-50/30 ${bk.needs_rescheduling ? 'bg-rose-50/30' : ''}`}>
                     <td className="px-5 py-3.5 whitespace-nowrap">
-                      <p className="font-semibold text-slate-900">#{bk.id}</p>
-                      {bk.group_name && <p className="text-xs text-emerald-700">{bk.group_name}</p>}
+                      <p className="font-semibold text-slate-900">{bk.code}</p>
                     </td>
                     <td className="px-4 py-3.5">
                       <p className="font-medium text-slate-900">{bk.farmer_name}</p>
@@ -530,19 +536,10 @@ export default function BookingsPage() {
                       <p className="text-slate-400">to {formatDateTime(bk.end_at)}</p>
                     </td>
                     <td className="px-4 py-3.5 text-xs tabular-nums whitespace-nowrap">
-                      {bk.agreed_rate_paise ? (
-                        <div>
-                          <span className="font-semibold text-emerald-800 inline-flex items-center gap-1">
-                            <ShieldCheck className="w-3.5 h-3.5" />
-                            {formatINR(bk.agreed_rate_paise, true)}/{bk.agreed_billing_unit}
-                          </span>
-                          <p className="text-[10px] text-slate-400">Locked on confirm</p>
-                        </div>
-                      ) : (
-                        <span className="text-slate-500">
-                          {formatINR(bk.equipment_rate_paise, true)}/{bk.equipment_billing_unit}
-                        </span>
-                      )}
+                      <span className="font-semibold text-emerald-800 inline-flex items-center gap-1">
+                        <ShieldCheck className="w-3.5 h-3.5" />
+                        {formatINR(bk.agreed_rate_paise, true)}/{bk.agreed_billing_unit}
+                      </span>
                     </td>
                     <td className="px-4 py-3.5">
                       <div className="flex flex-col items-start gap-1">
@@ -558,7 +555,11 @@ export default function BookingsPage() {
                               type="button"
                               onClick={() => {
                                 setConfirmTarget(bk);
-                                setConfirmOperatorId(bk.operator_id || '');
+                                const machines = machinesFor(bk);
+                                setConfirmForm({
+                                  equipment_id: machines.find((eq) => eq.id === bk.equipment_id)?.id || '',
+                                  operator_id: bk.operator_id || '',
+                                });
                               }}
                               className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 cursor-pointer"
                             >
@@ -567,13 +568,14 @@ export default function BookingsPage() {
                           )}
                           {bk.status === 'confirmed' && (
                             <>
-                              <button
-                                type="button"
-                                onClick={() => onStart(bk)}
-                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium bg-sky-50 text-sky-700 border border-sky-200 hover:bg-sky-100 cursor-pointer"
-                              >
-                                <Play className="w-3 h-3" /> Start
-                              </button>
+                              {!bk.needs_rescheduling && (
+                                <Link
+                                  href={`/jobs?start=${bk.job_id}`}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium bg-sky-50 text-sky-700 border border-sky-200 hover:bg-sky-100 cursor-pointer"
+                                >
+                                  <Play className="w-3 h-3" /> Start
+                                </Link>
+                              )}
                               <button
                                 type="button"
                                 onClick={() => openReschedule(bk)}
@@ -584,7 +586,7 @@ export default function BookingsPage() {
                               </button>
                             </>
                           )}
-                          {['requested', 'confirmed', 'in_progress'].includes(bk.status) && (
+                          {['requested', 'confirmed'].includes(bk.status) && (
                             <button
                               type="button"
                               onClick={() => setCancelTarget(bk)}
@@ -619,7 +621,13 @@ export default function BookingsPage() {
               <select
                 required
                 value={form.farmer_id}
-                onChange={(e) => setForm({ ...form, farmer_id: e.target.value, field_id: '' })}
+                onChange={(e) =>
+                  setForm({
+                    ...form,
+                    farmer_id: e.target.value,
+                    field_id: fields.find((fl) => fl.farmer_id === e.target.value)?.id || '',
+                  })
+                }
                 className={inputCls}
               >
                 <option value="">Select farmer</option>
@@ -630,16 +638,17 @@ export default function BookingsPage() {
                 ))}
               </select>
             </InputField>
-            <InputField label="Field (optional)">
+            <InputField label="Field" required>
               <select
+                required
                 value={form.field_id}
                 onChange={(e) => setForm({ ...form, field_id: e.target.value })}
                 className={inputCls}
               >
-                <option value="">No specific field</option>
+                <option value="">{farmerFields.length ? 'Select field' : 'Add a field for this farmer first'}</option>
                 {farmerFields.map((fl) => (
                   <option key={fl.id} value={fl.id}>
-                    {fl.name || fl.village} — {Number(fl.area_acres).toFixed(2)} ac ({fl.crop || 'crop N/A'})
+                    {fl.name || fl.village} — {Number(fl.area_acres).toFixed(2)} ac ({labelize(fl.crop)})
                   </option>
                 ))}
               </select>
@@ -724,24 +733,14 @@ export default function BookingsPage() {
             )}
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <InputField label="Group Name (optional)">
-              <input
-                value={form.group_name}
-                onChange={(e) => setForm({ ...form, group_name: e.target.value })}
-                className={inputCls}
-                placeholder="e.g. Sanwer Group A"
-              />
-            </InputField>
-            <InputField label="Notes">
-              <input
-                value={form.notes}
-                onChange={(e) => setForm({ ...form, notes: e.target.value })}
-                className={inputCls}
-                placeholder="Call/WhatsApp enquiry notes"
-              />
-            </InputField>
-          </div>
+          <InputField label="Notes">
+            <input
+              value={form.notes}
+              onChange={(e) => setForm({ ...form, notes: e.target.value })}
+              className={inputCls}
+              placeholder="Call/WhatsApp enquiry notes"
+            />
+          </InputField>
 
           <div className="flex justify-end gap-2 pt-2">
             <button type="button" onClick={() => setCreateOpen(false)} className={btnSecondary}>
@@ -759,8 +758,8 @@ export default function BookingsPage() {
       <Modal
         open={Boolean(confirmTarget)}
         onClose={() => setConfirmTarget(null)}
-        title={`Confirm Booking #${confirmTarget?.id}`}
-        subtitle="Confirming reserves the slot and locks the current equipment rental rate"
+        title={`Confirm Booking ${confirmTarget?.code}`}
+        subtitle="Confirming reserves the machine and operator for this slot"
       >
         <form onSubmit={onConfirm} className="space-y-4">
           {confirmTarget && (
@@ -769,17 +768,33 @@ export default function BookingsPage() {
               <p>Farmer: {confirmTarget.farmer_name} ({confirmTarget.farmer_village})</p>
               <p>Slot: {formatDateTime(confirmTarget.start_at)} → {formatDateTime(confirmTarget.end_at)}</p>
               <p className="font-semibold">
-                Rate to lock: {formatINR(confirmTarget.equipment_rate_paise, true)}/{confirmTarget.equipment_billing_unit}
+                Agreed rate: {formatINR(confirmTarget.agreed_rate_paise, true)}/{confirmTarget.agreed_billing_unit}
               </p>
             </div>
           )}
-          <InputField label="Assign Operator (optional)">
+          <InputField label="Machine" required>
             <select
-              value={confirmOperatorId}
-              onChange={(e) => setConfirmOperatorId(e.target.value)}
+              required
+              value={confirmForm.equipment_id}
+              onChange={(e) => setConfirmForm({ ...confirmForm, equipment_id: e.target.value })}
               className={inputCls}
             >
-              <option value="">No operator assigned</option>
+              <option value="">Select machine</option>
+              {machinesFor(confirmTarget).map((eq) => (
+                <option key={eq.id} value={eq.id}>
+                  {eq.name}
+                </option>
+              ))}
+            </select>
+          </InputField>
+          <InputField label="Operator" required>
+            <select
+              required
+              value={confirmForm.operator_id}
+              onChange={(e) => setConfirmForm({ ...confirmForm, operator_id: e.target.value })}
+              className={inputCls}
+            >
+              <option value="">Select operator</option>
               {operators
                 .filter((o) => o.active)
                 .map((op) => (
@@ -795,7 +810,7 @@ export default function BookingsPage() {
             </button>
             <button type="submit" disabled={saving} className={btnPrimary}>
               {saving && <Loader2 className="w-4 h-4 animate-spin" />}
-              Confirm &amp; Lock Rate
+              Confirm Booking
             </button>
           </div>
         </form>
@@ -805,7 +820,7 @@ export default function BookingsPage() {
       <Modal
         open={Boolean(reschedTarget)}
         onClose={() => setReschedTarget(null)}
-        title={`Reschedule Booking #${reschedTarget?.id}`}
+        title={`Reschedule Booking ${reschedTarget?.code}`}
         subtitle="Only compatible available equipment is listed; agreed rate stays preserved"
       >
         <form onSubmit={onReschedule} className="space-y-4">
@@ -816,20 +831,22 @@ export default function BookingsPage() {
               onChange={(e) => setReschedForm({ ...reschedForm, equipment_id: e.target.value })}
               className={inputCls}
             >
-              {compatibleEquipment.map((eq) => (
+              <option value="">Select machine</option>
+              {machinesFor(reschedTarget).map((eq) => (
                 <option key={eq.id} value={eq.id}>
-                  {eq.name} ({eq.billing_unit})
+                  {eq.name}
                 </option>
               ))}
             </select>
           </InputField>
-          <InputField label="Operator">
+          <InputField label="Operator" required>
             <select
+              required
               value={reschedForm.operator_id}
               onChange={(e) => setReschedForm({ ...reschedForm, operator_id: e.target.value })}
               className={inputCls}
             >
-              <option value="">Unassigned</option>
+              <option value="">Select operator</option>
               {operators
                 .filter((o) => o.active)
                 .map((op) => (
@@ -873,7 +890,7 @@ export default function BookingsPage() {
 
       <ConfirmDialog
         open={Boolean(cancelTarget)}
-        title={`Cancel Booking #${cancelTarget?.id}`}
+        title={`Cancel Booking ${cancelTarget?.code}`}
         message={`Cancel booking for ${cancelTarget?.farmer_name} (${cancelTarget?.equipment_name})? This frees the time slot immediately.`}
         confirmLabel="Cancel Booking"
         loading={cancelling}

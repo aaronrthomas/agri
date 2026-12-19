@@ -515,7 +515,7 @@ export default function FarmersPage() {
                     <tbody className="divide-y divide-slate-100">
                       {detail.invoices.map((inv) => (
                         <tr key={inv.id}>
-                          <td className="px-3 py-2 font-medium">#{inv.id}</td>
+                          <td className="px-3 py-2 font-medium">{inv.code}</td>
                           <td className="px-3 py-2">{inv.equipment_name}</td>
                           <td className="px-3 py-2 text-right tabular-nums">{formatINR(inv.total_paise, true)}</td>
                           <td className="px-3 py-2 text-right tabular-nums text-emerald-700">{formatINR(inv.paid_paise, true)}</td>

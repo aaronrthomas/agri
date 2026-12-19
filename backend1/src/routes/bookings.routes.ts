@@ -59,9 +59,9 @@ router.get(
 
 router.get(
   '/',
-  authorize(RoleName.ADMIN, RoleName.MANAGER, RoleName.ACCOUNTANT),
+  authorize(RoleName.ADMIN, RoleName.MANAGER, RoleName.ACCOUNTANT, RoleName.OPERATOR),
   asyncHandler(async (req, res) => {
-    const result = await bookingService.listBookings(req.query as Record<string, unknown>);
+    const result = await bookingService.listBookings(req.query as Record<string, unknown>, req.user!);
     return sendPaginated(res, result.items, result.total, result.page, result.limit);
   }),
 );
