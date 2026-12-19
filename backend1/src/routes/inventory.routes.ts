@@ -36,6 +36,14 @@ router.post(
   }),
 );
 
+router.delete(
+  '/:id',
+  authorize(RoleName.ADMIN, RoleName.MANAGER),
+  asyncHandler(async (req, res) => {
+    return sendSuccess(res, await inventoryService.deleteSparePart(req.params.id, req.user!.id), 'Spare part deleted');
+  }),
+);
+
 router.post(
   '/:id/adjust',
   authorize(RoleName.ADMIN, RoleName.MANAGER),

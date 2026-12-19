@@ -50,6 +50,14 @@ router.patch(
   }),
 );
 
+router.delete(
+  '/:id',
+  authorize(RoleName.ADMIN, RoleName.MANAGER),
+  asyncHandler(async (req, res) => {
+    return sendSuccess(res, await equipmentService.deleteEquipment(req.params.id, req.user!.id), 'Equipment deleted');
+  }),
+);
+
 router.get(
   '/:id/history',
   authorize(RoleName.ADMIN, RoleName.MANAGER, RoleName.ACCOUNTANT),

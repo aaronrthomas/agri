@@ -4,6 +4,7 @@ import { generateDocumentCode } from '../utils/codeGenerator';
 import { BadRequestError, NotFoundError } from '../utils/errors';
 import { roundMoney, toNum } from '../utils/response';
 import { auditService } from './audit.service';
+import { deleteRecord } from './deleteRecord';
 
 export function calculateOperatorJobWage(params: {
   wageType: WageType;
@@ -120,6 +121,18 @@ export const operatorService = {
       newValues: { employmentStatus: updated?.employmentStatus, isAvailable: updated?.isAvailable },
     });
     return updated;
+  },
+
+  async deleteOperator(id: string, actorId: string) {
+    return deleteRecord(id, actorId, {
+      table: 'operators', entityType: 'OPERATOR', label: 'Operator', nameColumn: 'full_name',
+      links: [
+        ['bookings', 'preferred_operator_id', 'booking(s)'],
+        ['jobs', 'operator_id', 'job(s)'],
+        ['fuel_records', 'operator_id', 'fuel record(s)'],
+        ['operator_payments', 'operator_id', 'payment(s)'],
+      ],
+    });
   },
 
   async getOperatorJobHistory(id: string) {

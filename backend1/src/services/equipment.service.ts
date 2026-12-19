@@ -4,6 +4,7 @@ import { generateDocumentCode } from '../utils/codeGenerator';
 import { NotFoundError } from '../utils/errors';
 import { parsePagination, toNum } from '../utils/response';
 import { auditService } from './audit.service';
+import { deleteRecord } from './deleteRecord';
 import { settingsService } from './settings.service';
 
 export const equipmentService = {
@@ -172,6 +173,20 @@ export const equipmentService = {
       newValues: { status: updated?.status, condition: updated?.condition },
     });
     return updated;
+  },
+
+  async deleteEquipment(id: string, actorId: string) {
+    return deleteRecord(id, actorId, {
+      table: 'equipment', entityType: 'EQUIPMENT', label: 'Equipment', nameColumn: 'name',
+      links: [
+        ['bookings', 'requested_equipment_id', 'booking(s)'],
+        ['jobs', 'equipment_id', 'job(s)'],
+        ['tool_rentals', 'equipment_id', 'tool rental(s)'],
+        ['fuel_records', 'equipment_id', 'fuel record(s)'],
+        ['maintenance_records', 'equipment_id', 'maintenance record(s)'],
+        ['subsidy_claims', 'equipment_id', 'subsidy claim(s)'],
+      ],
+    });
   },
 
   async getEquipmentHistory(id: string) {

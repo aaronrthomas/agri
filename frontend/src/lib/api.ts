@@ -165,6 +165,23 @@ function mapEquipment(e: Row) {
   };
 }
 
+function mapTool(tool: Row, rental?: Row) {
+  const farmer = (rental?.farmer || {}) as Row;
+  return {
+    id: String(tool.id ?? ''),
+    name: String(tool.name ?? ''),
+    description: (tool.notes as string | null) ?? null,
+    available: !rental && tool.status === 'AVAILABLE',
+    rate_paise: rupeesToPaise(rental?.daily_rate ?? 300),
+    active_rental_id: rental ? String(rental.id) : null,
+    borrower_name: (farmer.fullName as string | undefined) ?? null,
+    borrower_phone: (farmer.mobileNumber as string | undefined) ?? null,
+    due_at: rental ? String(rental.expected_return_date) : null,
+    active_deposit_paise: rental ? rupeesToPaise(rental.deposit_amount) : null,
+    is_overdue: rental ? new Date(String(rental.expected_return_date)) < new Date() : false,
+  };
+}
+
 function mapOperator(o: Row) {
   return {
     id: String(o.id ?? ''),
@@ -328,11 +345,16 @@ const LIST_ROUTES: Record<string, { path: string; map: (row: Row) => unknown }> 
   '/api/payments': { path: '/api/payments', map: mapPayment },
 };
 
+// DELETE endpoints that have a different name in backend1
+const DELETE_ROUTES: Record<string, string> = {
+  '/api/spare-parts': '/api/inventory',
+  '/api/tools': '/api/equipment',
+};
+
 // Endpoints that only differ by name (rows are passed through unmapped)
 const RENAMED_ROUTES: Record<string, string> = {
   '/api/fuel-logs': '/api/fuel',
   '/api/spare-parts': '/api/inventory',
-  '/api/tools': '/api/tool-rentals',
   '/api/tools/rentals': '/api/tool-rentals',
 };
 
@@ -436,9 +458,32 @@ export async function apiRequestWithMeta<T>(
   // Plain lists: fetch rows and map each one to its UI shape
   const list = method === 'GET' ? LIST_ROUTES[pathname] : undefined;
   if (list) {
-    const env = await rawFetch<Row[]>(`${list.path}${qs}`);
+    // backend1 returns 20 rows unless told otherwise
+    const params = new URLSearchParams(query);
+    if (!params.has('limit')) params.set('limit', '500');
+    const env = await rawFetch<Row[]>(`${list.path}?${params}`);
     const items = (Array.isArray(env.data) ? env.data : []).map(list.map);
     return { data: items as T, totalCount: env.meta?.total ?? items.length };
+  }
+
+  // Small tools are equipment; an open rental tells who has one
+  if (pathname === '/api/tools' && method === 'GET') {
+    const [tools, rentals] = await Promise.all([
+      rawFetch<Row[]>('/api/equipment?isSmallTool=true&limit=500'),
+      rawFetch<Row[]>('/api/tool-rentals'),
+    ]);
+    const open = new Map(
+      (rentals.data ?? []).filter((r) => !r.actual_return_date).map((r) => [r.equipment_id, r]),
+    );
+    const items = (tools.data ?? []).map((tool) => mapTool(tool, open.get(tool.id)));
+    return { data: items as T, totalCount: items.length };
+  }
+
+  // Delete: same id, sometimes a different backend1 path
+  if (method === 'DELETE') {
+    const [, base, id] = pathname.match(/^(.*)\/([^/]+)$/) ?? [];
+    const env = await rawFetch<T>(`${DELETE_ROUTES[base] ?? base}/${id}`, opts);
+    return { data: env.data as T, totalCount: null };
   }
 
   // Same data under a different backend1 path

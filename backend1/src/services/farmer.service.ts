@@ -184,7 +184,7 @@ export const farmerService = {
        JOIN villages v ON v.id = f.village_id
        LEFT JOIN farmer_groups g ON g.id = f.farmer_group_id
        ${where}
-       ORDER BY f.created_at DESC
+       ORDER BY f.created_at DESC, f.farmer_code DESC
        LIMIT $${values.length - 1} OFFSET $${values.length}`,
       values,
     );

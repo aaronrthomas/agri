@@ -4,6 +4,7 @@ import { generateDocumentCode } from '../utils/codeGenerator';
 import { BadRequestError, NotFoundError } from '../utils/errors';
 import { roundMoney, toNum } from '../utils/response';
 import { auditService } from './audit.service';
+import { deleteRecord } from './deleteRecord';
 import { notificationService, notificationTemplates } from './notification.service';
 import { settingsService } from './settings.service';
 
@@ -243,6 +244,13 @@ export const inventoryService = {
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *`,
       [data.partCode, data.name, data.category ?? null, data.unit ?? 'PCS', data.currentStock ?? 0, data.minStockLevel ?? 2, data.unitCost ?? 0, data.supplierName ?? null, data.storageLocation ?? null],
     );
+  },
+
+  async deleteSparePart(id: string, actorId: string) {
+    return deleteRecord(id, actorId, {
+      table: 'spare_parts', entityType: 'SPARE_PART', label: 'Spare part', nameColumn: 'name',
+      links: [['spare_part_usage', 'spare_part_id', 'usage record(s)']],
+    });
   },
 
   async adjustStock(id: string, delta: number, unitCost: number | undefined, reason: string, actorId: string) {

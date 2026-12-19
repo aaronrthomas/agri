@@ -75,6 +75,14 @@ router.patch(
   }),
 );
 
+router.delete(
+  '/:id',
+  authorize(RoleName.ADMIN, RoleName.MANAGER),
+  asyncHandler(async (req, res) => {
+    return sendSuccess(res, await operatorService.deleteOperator(req.params.id, req.user!.id), 'Operator deleted');
+  }),
+);
+
 router.get(
   '/:id/jobs',
   authorize(RoleName.ADMIN, RoleName.MANAGER, RoleName.OPERATOR),
