@@ -88,11 +88,15 @@ export interface EquipmentCategory {
   depositAmount: string | null;
 }
 
+export type WageType = 'MONTHLY_SALARY' | 'HOURLY' | 'DAILY';
+
 export interface Operator {
   id: string;
   name: string;
   phone: string | null;
   active: boolean;
+  wage_type: WageType;
+  wage_rate_paise: string;
   user_id?: string | null;
   linked_user_email?: string | null;
   active_bookings_count?: number;
