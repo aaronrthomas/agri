@@ -1,233 +1,194 @@
-# 🌾 AgriTech — Agricultural Equipment Rental Management System
+# Agri Equipment Rental Management System – Backend
 
-> A unified platform to manage agricultural machinery rentals, from a farmer's first booking request to job completion, payment collection, and equipment maintenance.
-
-**Status:** 🚧 Initial backend scaffold implemented. Many integrations and workflows are still planned. PostgreSQL database and complete end-to-end tests are not yet verified.
-
-## Overview
-
-AgriTech addresses operational challenges faced by agricultural equipment rental businesses. The project is based on **Dharti Agri Rentals**, a case study of a business supporting approximately **1,200 farmers across 40 villages** near Indore, with **8 tractors, 5 seed drills, 2 combine harvesters, 2 straw reapers, small tools, and 10 operators**.
-
-The business currently depends on calls, WhatsApp messages, handwritten schedules and a *khata* (credit book). AgriTech aims to centralize farmer records, bookings, scheduling, field work verification, fuel logs, tool returns, maintenance, invoices and reports.
-
-## Problems We Aim to Solve
-
-- **Lost requests:** Booking enquiries arrive via calls, missed calls and WhatsApp without reliable tracking.
-- **Scheduling conflicts:** Machines and operators may be promised to multiple farmers during peak demand.
-- **Billing disputes:** Hours worked, area covered, downtime and diesel consumption lack consistent records.
-- **Tool losses:** Small tools may be returned late or damaged, with deposits handled informally.
-- **Unplanned downtime:** Missed servicing and missing spare parts can interrupt critical jobs.
-- **Uncollected dues:** Cash, UPI and harvest-time credit payments are difficult to reconcile.
-- **Limited visibility:** The owner cannot compare machine utilization, revenue, costs and outstanding amounts.
-
-## Planned Features
-
-### 1. Farmers, Fields & Enquiries
-
-- Farmer profiles, village, phone number, crop and field details.
-- Store field area in acres with district-specific bigha conversion.
-- Individual and farmer-group booking requests and group rates.
-- Track requests entered by staff from calls, missed calls or WhatsApp.
-- Hindi booking confirmations (notification integration planned).
-
-### 2. Equipment & Operator Scheduling
-
-- Availability calendar for machines and operators.
-- Prevent overlapping assignments and account for travel between villages.
-- Fair booking queues, with an audit trail for priority changes.
-- Operator leave, machine downtime and weather-triggered rescheduling.
-
-### 3. Field Job & Fuel Logs
-
-- Record start/end engine hour-meter readings and area covered.
-- Track downtime and agreed billing adjustments.
-- Upload completed-field photos and capture farmer confirmation.
-- Log diesel refills against equipment and jobs.
-- Generate itemized bills from verified work records.
-
-### 4. Small Tool Rentals
-
-- Tool checkout/check-in, farmer details and condition reports.
-- Track due dates, late fees, damages and overdue tools.
-- Record the ₹1,000 security deposit and calculate refunds.
-
-### 5. Maintenance & Inventory
-
-- Engine-hour-based service reminders and maintenance history.
-- Breakdown alerts, mechanic assignment and affected-booking notifications.
-- Spare-parts inventory and seasonal stock preparation.
-- Offer straw reaper follow-up bookings after harvest.
-
-### 6. Billing, Credit & Analytics
-
-- Hourly, per-acre and per-day equipment rental calculations.
-- Cash/UPI payments, partial payments and outstanding balances (*digital khata*).
-- Itemized invoices and payment reminders.
-- Operator wages, machinery EMIs and harvester subsidy claim tracking.
-- Machine-wise revenue, costs and utilization, plus village-wise dues.
-- Exportable daily, weekly and seasonal reports.
-
-## Equipment & Reference Prices
-
-| Service | Reference rental rate | Unit |
-| --- | ---: | --- |
-| Tractor + Rotavator | ₹1,000 | Hour |
-| Seed Drill | ₹900 | Acre |
-| Combine Harvester | ₹2,000 | Acre |
-| Small Tools | ₹300 | Day |
-| Straw Reaper | Configurable | To be defined |
-
-Reference prices originate from the problem statement; production pricing should be configurable. Downtime billing, late penalties and group discounts require agreed policies.
-
-## Technology Stack
-
-The planned solution separates a **Next.js frontend repository** from this repository's **Express.js backend**, connected through HTTPS REST APIs.
-
-| Layer | Technology | Planned hosting |
-| --- | --- | --- |
-| Frontend | Next.js, TypeScript, Tailwind CSS | Vercel |
-| Backend | Node.js, Express.js | Render |
-| Database | PostgreSQL | Neon |
-| Database access & migrations | Node.js `pg` driver + raw SQL migrations (no ORM) | Backend |
-| Authentication | JWT + password hashing | Backend |
-| API | REST / JSON over HTTPS | Backend |
-| Charts | Recharts | Frontend |
-| Testing | Unit, API and integration tests | CI / local |
-
-**Repository note:** This repository, [`pathrossse/agri`](https://github.com/pathrossse/agri), contains the backend under `backend/`. The frontend will live in a separate repository.
-
-## System Architecture
-
-```mermaid
-flowchart TD
-    U[Farmers / Operators / Managers / Owner] --> F[Next.js Frontend - Vercel]
-    F -->|HTTPS REST API + Auth Token| B[Node.js / Express Backend - Render]
-    B --> A[Authentication & Authorization]
-    B --> S[Bookings & Scheduling]
-    B --> J[Jobs, Fuel & Tool Rentals]
-    B --> M[Maintenance & Inventory]
-    B --> P[Billing & Analytics]
-    A --> O[PostgreSQL SQL driver]
-    S --> O
-    J --> O
-    M --> O
-    P --> O
-    O --> D[(PostgreSQL - Neon)]
-    B -.-> W[Weather / Notifications - Planned]
-```
-
-**Security:** Only the backend connects to PostgreSQL. Database passwords and JWT signing secrets must never be exposed via frontend environment variables.
-
-## Implemented Backend REST API (initial foundation)
-
-| Method | Endpoint | Purpose |
-| --- | --- | --- |
-| `POST` | `/api/auth/login` | Authenticate a user |
-| `GET`, `POST` | `/api/farmers` | List or register farmers |
-| `POST` | `/api/fields` | Save field details |
-| `GET`, `POST` | `/api/equipment` | List or manage equipment |
-| `GET` | `/api/equipment/availability` | Check resource availability |
-| `GET`, `POST` | `/api/bookings` | View or request bookings |
-| `PATCH` | `/api/bookings/:id` | Update booking status/details |
-| `GET` | `/api/schedules` | View scheduled allocations |
-| `POST` | `/api/jobs/:id/complete` | Record completed work |
-| `POST` | `/api/fuel-logs` | Record diesel usage |
-| `POST` | `/api/tools/checkout` | Issue small tools |
-| `POST` | `/api/tools/return` | Return and inspect tools |
-| `POST` | `/api/maintenance` | Record maintenance |
-| `POST` | `/api/invoices` | Generate an invoice |
-| `POST` | `/api/payments` | Record payment |
-| `GET` | `/api/analytics/overview` | Owner dashboard summary |
-
-The initial routes are implemented in `backend/src/routes.js`; they still need database integration tests. Validate requests, authorize actions by role, and use transactions/constraints to prevent conflicting assignments.
-
-## Proposed Repository Layouts
-
-**Frontend**
-
-```text
-agritech-frontend/
-├── src/
-│   ├── app/
-│   ├── components/
-│   ├── services/
-│   ├── hooks/
-│   └── types/
-├── public/
-├── .env.example
-└── package.json
-```
-
-**Backend (implemented initial structure)**
-
-```text
-agri/
-└── backend/
-    ├── src/
-    │   ├── server.js
-    │   ├── routes.js
-    │   ├── db.js
-    │   ├── migrate.js
-    │   └── pricing.js
-    ├── sql/
-    │   └── 001_init.sql
-    ├── tests/
-    │   └── pricing.test.js
-    ├── .env.example
-    ├── package.json
-    └── README.md
-```
-
-## Local Backend Development
-
-1. Install Node.js LTS and Git.
-2. Clone and configure the frontend and backend repositories separately.
-3. Provision PostgreSQL and set up the SQL migrations in the backend.
-4. Add backend environment variables, then start the Express API.
-5. Set the frontend API URL and start Next.js.
-6. Test the booking, scheduling, work-completion, billing and payment flow.
-
-Example frontend `.env.local`:
-
-```env
-NEXT_PUBLIC_API_URL=http://localhost:4000
-```
-
-Example backend `.env` (**placeholders, not real credentials**):
-
-```env
-PORT=4000
-DATABASE_URL=postgresql://USER:PASSWORD@HOST:5432/DB_NAME
-JWT_SECRET=replace-with-a-strong-secret
-FRONTEND_ORIGIN=http://localhost:3000
-```
-
-Keep real `.env` files out of version control. The backend should enforce CORS, authentication, authorization and validation. Exact install commands will be added after the apps are scaffolded.
-
-## Development Roadmap
-
-- [ ] Establish frontend and backend repositories
-- [x] Define initial PostgreSQL schema and SQL migrations
-- [x] Implement initial authentication and role-based access
-- [x] Build initial farmer, field, equipment and operator endpoints
-- [x] Add booking requests and database-enforced conflict-free resource reservations
-- [x] Implement job completion, fuel logs and farmer confirmation fields
-- [x] Build initial small-tool rentals, deposits and damage handling
-- [x] Add maintenance, breakdowns and spare parts endpoints
-- [x] Implement initial invoices, payments and outstanding-balance queries
-- [ ] Create analytics dashboard and report exports
-- [ ] Integrate weather and Hindi notifications
-- [ ] Test, deploy and document the live services
-
-## Development Principles
-
-- Deliver the **MVP first**: registration → booking → scheduling → job completion → invoice → payment.
-- Keep rental rates, group pricing, units and billing policies configurable.
-- Use precise decimal/integer currency representations rather than floating-point assumptions.
-- Make allocation changes transactional to prevent concurrent double booking.
-- Protect farmer data, field photos and financial records.
-- Consider AI forecasting, GPS and multilingual voice booking as future improvements, not prerequisites.
+Production-oriented REST API backend built with **Node.js, Express.js, TypeScript, `pg` (`node-postgres`), and locally hosted PostgreSQL**. Designed for offline-capable, local-office-network deployment with zero cloud database dependencies.
 
 ---
 
-**AgriTech — making agricultural machinery rentals more transparent, reliable and efficient.**
+## 1. System Architecture
+
+```mermaid
+flowchart LR
+  AdminPortal["Admin Portal / Operator App (LAN)"] -->|HTTPS/HTTP + JWT| ExpressAPI["Express.js REST API"]
+  ExpressAPI --> Middleware["Helmet · CORS · Rate Limit · Zod · Auth/RBAC"]
+  Middleware --> Routes["18 Modular API Routes"]
+  Routes --> Services["Business Logic Services"]
+  Services --> PG["pg Pool + Parameterized SQL + Transactions + Row Locks"]
+  PG --> LocalPG[("Local PostgreSQL 16 (btree_gist EXCLUDE)")]
+  Services --> LocalFS[("Local Filesystem (/uploads)")]
+  Services --> PDF["PDFKit Invoice & Receipt Generator"]
+  Services --> Notify["Notification Engine (In-App + SMS/WA Hooks)"]
+  Cron["Alert Scanner (node-cron)"] --> Services
+  Backup["pg_dump / pg_restore Scripts"] --> LocalPG
+```
+
+---
+
+## 2. Database ER Diagram (Core Entities)
+
+```mermaid
+erDiagram
+  roles ||--o{ users : assigns
+  users ||--o| operators : links
+  villages ||--o{ farmers : locates
+  farmer_groups ||--o{ farmers : groups
+  farmers ||--o{ fields : owns
+  villages ||--o{ fields : converts_bigha
+  equipment_categories ||--o{ equipment : classifies
+  equipment_categories ||--o{ rental_services : maps
+  rental_services ||--o{ rate_cards : prices
+  farmer_groups ||--o{ rate_cards : negotiates
+  farmers ||--o{ bookings : requests
+  fields ||--o{ bookings : targets
+  rental_services ||--o{ bookings : books
+  bookings ||--o{ booking_allocations : schedules
+  equipment ||--o{ booking_allocations : allocated
+  operators ||--o{ booking_allocations : assigned
+  booking_allocations ||--o| jobs : creates
+  jobs ||--o| job_measurements : measures
+  jobs ||--o{ job_photos : documents
+  jobs ||--o| farmer_confirmations : confirms
+  jobs ||--o{ fuel_records : consumes
+  equipment ||--o{ tool_rentals : checks_out
+  farmers ||--o{ tool_rentals : borrows
+  jobs ||--o{ invoices : bills
+  tool_rentals ||--o{ invoices : settles
+  invoices ||--o{ invoice_items : details
+  invoices ||--o{ payments : collects
+  farmers ||--o{ farmer_ledger : tracks
+  equipment ||--o{ maintenance_records : repairs
+  maintenance_records ||--o{ spare_part_usage : consumes
+  spare_parts ||--o{ spare_part_usage : deducts
+  equipment ||--o{ subsidy_claims : tracks_40pct
+```
+
+All **30 requested tables** plus `system_settings`, `document_sequences`, `village_travel_times`, `rental_services`, and `revoked_tokens` are defined in [`database/migrations/001_init.sql`](./database/migrations/001_init.sql).
+
+### Database-Level Race-Condition Prevention
+- `booking_allocations` uses PostgreSQL `btree_gist` with `EXCLUDE USING gist` constraints (`no_overlapping_equipment_allocations` and `no_overlapping_operator_allocations`) scoped to `WHERE (status = 'ACTIVE')` over `tsrange(blocked_start, blocked_end, '[)')`.
+- `schedulingService.allocateBooking()` also acquires `SELECT ... FOR UPDATE` row locks on both `equipment` and `operators` inside a PostgreSQL transaction and applies inter-village travel time buffers before and after each booking.
+
+---
+
+## 3. Folder Structure
+
+```text
+src/
+  config/         # Env validation (Zod), pg Pool (db.ts), logger, OpenAPI spec
+  middleware/     # JWT auth + revocation + RBAC, Zod validation, Multer uploads, rate limit, errors
+  routes/         # 18 modular Express routers (/api/auth ... /api/subsidies)
+  services/       # Domain business logic (scheduling, billing, ledger, maintenance, analytics, etc.)
+  validators/     # Zod schemas for all requests
+  utils/          # Area conversion, document code generator, PDFKit, date ranges, error classes
+  types/          # Shared TypeScript types & Express augmentations
+  jobs/           # node-cron periodic alert scanner
+  app.ts          # Express app composition & Swagger UI
+  server.ts       # HTTP server & graceful shutdown
+database/
+  migrations/001_init.sql
+  migrate.ts
+  seed.ts
+scripts/
+  backup.sh
+  restore.sh
+tests/
+  businessLogic.test.ts
+  apiSecurity.test.ts
+```
+
+---
+
+## 4. Local PostgreSQL Setup (No Cloud Database)
+
+### Option A: Native macOS / Linux PostgreSQL
+1. Install PostgreSQL 16 locally:
+   - **macOS:** `brew install postgresql@16 && brew services start postgresql@16`
+   - **Ubuntu/Debian:** `sudo apt install postgresql postgresql-contrib && sudo systemctl enable --now postgresql`
+2. Create local database & user:
+   ```sql
+   CREATE USER agri_admin WITH PASSWORD 'change_me_strong_password';
+   CREATE DATABASE agri_rental_db OWNER agri_admin;
+   \c agri_rental_db
+   CREATE EXTENSION IF NOT EXISTS "pgcrypto";
+   CREATE EXTENSION IF NOT EXISTS "btree_gist";
+   ```
+
+### Option B: Local Docker Compose (Runs Locally on Office Server)
+```bash
+docker compose up -d
+```
+
+---
+
+## 5. Installation, Migrations & Running
+
+```bash
+# 1. Configure environment
+cp .env.example .env
+# Edit .env with strong JWT_ACCESS_SECRET and local DATABASE_URL
+
+# 2. Install dependencies
+npm install
+
+# 3. Apply SQL migrations & seed initial data (or run both via npm run db:setup)
+npm run db:migrate
+npm run db:seed
+
+# 5. Start development server (binds 0.0.0.0:4000 for local network access)
+npm run dev
+
+# Or build and run production bundle
+npm run build
+npm start
+```
+
+> **Initial Seeded Accounts** (password: `Agri@12345` unless `SEED_DEFAULT_PASSWORD` is set):
+> - `admin` (ADMIN)
+> - `manager` (MANAGER)
+> - `operator1` (OPERATOR)
+> - `accountant` (ACCOUNTANT)
+>
+> **Rotate these passwords immediately after first login.**
+
+### Local Network (LAN) Access
+The server listens on `HOST=0.0.0.0` (configurable). Authorized staff on the same office Wi-Fi/LAN can access the API at `http://<server-local-ip>:4000` (remember to add your admin portal's LAN origin to `CORS_ORIGINS` in `.env` and allow TCP port `4000` in the local firewall only). Keep PostgreSQL port `5432` bound to `127.0.0.1` so only the backend accesses the DB directly.
+
+---
+
+## 6. Database Backup & Restoration
+
+```bash
+# Create compressed PostgreSQL custom dump + local /uploads archive
+npm run backup
+
+# Restore a backup
+npm run restore -- backups/agri_rental_db_YYYYMMDD_HHMMSS.dump backups/uploads_YYYYMMDD_HHMMSS.tar.gz
+```
+
+Schedule daily automatic backups via OS cron on the office server:
+```cron
+0 2 * * * cd /path/to/backend && /usr/bin/env bash scripts/backup.sh >> backups/backup.log 2>&1
+```
+
+---
+
+## 7. API Documentation & Testing
+
+- **Interactive Swagger UI:** `http://localhost:4000/api/docs`
+- **Raw OpenAPI 3.0 JSON:** `http://localhost:4000/api/docs.json` (import directly into Postman)
+- **Health Check:** `http://localhost:4000/health`
+
+Run automated tests & type checking:
+```bash
+npm run typecheck
+npm test
+npm run build
+```
+
+---
+
+## 8. Key Tax & Business Configuration Notes
+
+- **No hardcoded business constants:** Default tool deposit (`₹1,000`), late fee (`₹100/day`), invoice due days (`15`), priority weights, maintenance intervals (`250h` / warning `25h`), default GST (`false` / `0%`), and subsidy % (`40%`) are stored in `system_settings`, `rate_cards`, and `villages` tables.
+- **GST Assumption:** Tax is disabled by default (`0%`) for eligible agricultural machinery rentals; verify applicable tax classification for each service before production deployment and toggle per `rental_services` or `system_settings`.
+- **Immutable Financial Audit Trail:** Completed payments cannot be deleted silently. Corrections use `POST /api/payments/:id/reverse`, which records a compensating reversal entry, restores invoice & farmer balances, appends to `farmer_ledger`, and writes to `audit_logs`.
+- **Bigha → Acre Storage Rule:** Field areas are always stored permanently in `acres`. Inputs in `BIGHA` require a village/district-specific `bigha_to_acre_factor`.
