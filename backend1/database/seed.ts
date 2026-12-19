@@ -1,18 +1,8 @@
 import bcrypt from 'bcryptjs';
 import dotenv from 'dotenv';
-import { Pool } from 'pg';
-import { Pool as NeonPool, neonConfig } from '@neondatabase/serverless';
-import ws from 'ws';
+import { createPool } from '../src/config/createPool';
 
 dotenv.config();
-
-function createPool(connectionString: string): Pool {
-  if (connectionString.includes('.neon.tech')) {
-    neonConfig.webSocketConstructor = ws;
-    return new NeonPool({ connectionString }) as unknown as Pool;
-  }
-  return new Pool({ connectionString });
-}
 
 async function seed() {
   const connectionString = process.env.DATABASE_URL_UNPOOLED || process.env.DATABASE_URL;

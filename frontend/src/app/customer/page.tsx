@@ -174,7 +174,6 @@ export default function CustomerPortalPage() {
   const [regFieldName, setRegFieldName] = useState('');
   const [regArea, setRegArea] = useState('');
   const [regUnit, setRegUnit] = useState<'ACRE' | 'BIGHA'>('ACRE');
-  const [regCrop, setRegCrop] = useState('WHEAT');
   const [regSaving, setRegSaving] = useState(false);
 
   // Booking request form
@@ -277,7 +276,7 @@ export default function CustomerPortalPage() {
           fieldName: regFieldName.trim() || undefined,
           areaValue: regArea ? Number(regArea) : undefined,
           areaUnit: regUnit,
-          cropType: regCrop,
+          cropType: 'WHEAT',
         }),
       });
       setBanner({ type: 'success', text: 'Farmer account registered! Loading your portal...' });

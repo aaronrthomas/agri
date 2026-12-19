@@ -20,12 +20,6 @@ declare global {
   }
 }
 
-export type PaginationQuery = {
-  page: number;
-  limit: number;
-  skip: number;
-};
-
 export interface ApiResponse<T = unknown> {
   success: boolean;
   message: string;

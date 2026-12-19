@@ -28,6 +28,8 @@ export class ApiError extends Error {
   }
 }
 
+type Row = Record<string, unknown>;
+
 interface RequestOptions {
   method?: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
   body?: unknown;
@@ -61,13 +63,21 @@ export function mapRole(role?: string): 'owner' | 'manager' | 'staff' | 'operato
   }
 }
 
+// Frontend UI role -> backend1 role
+const BACKEND_ROLES: Record<string, string> = {
+  owner: 'ADMIN',
+  manager: 'MANAGER',
+  staff: 'ACCOUNTANT',
+  operator: 'OPERATOR',
+};
+
 function rupeesToPaise(val: unknown): string {
   const n = Number(val ?? 0);
   if (!Number.isFinite(n)) return '0';
   return String(Math.round(n * 100));
 }
 
-function mapUser(u: Record<string, unknown>) {
+function mapUser(u: Row) {
   return {
     id: String(u.id ?? ''),
     name: String(u.fullName ?? u.name ?? u.username ?? 'User'),
@@ -80,8 +90,8 @@ function mapUser(u: Record<string, unknown>) {
   };
 }
 
-function mapFarmer(f: Record<string, unknown>) {
-  const village = (f.village || {}) as Record<string, unknown>;
+function mapFarmer(f: Row) {
+  const village = (f.village || {}) as Row;
   const outstanding = Number(f.outstandingBalance ?? f.outstanding_balance ?? 0);
   return {
     id: String(f.id ?? ''),
@@ -99,9 +109,9 @@ function mapFarmer(f: Record<string, unknown>) {
   };
 }
 
-function mapField(fld: Record<string, unknown>) {
-  const farmer = (fld.farmer || {}) as Record<string, unknown>;
-  const village = (fld.village || {}) as Record<string, unknown>;
+function mapField(fld: Row) {
+  const farmer = (fld.farmer || {}) as Row;
+  const village = (fld.village || {}) as Row;
   return {
     id: String(fld.id ?? ''),
     farmer_id: String(fld.farmerId ?? farmer.id ?? ''),
@@ -128,8 +138,8 @@ function mapEquipmentStatus(status: unknown): 'available' | 'maintenance' | 'ret
   }
 }
 
-function mapEquipment(e: Record<string, unknown>) {
-  const category = (e.category || {}) as Record<string, unknown>;
+function mapEquipment(e: Row) {
+  const category = (e.category || {}) as Row;
   const rawStatus = String(e.status ?? '').toUpperCase();
   const baseStatus = mapEquipmentStatus(rawStatus);
   const effectiveStatus = rawStatus === 'IN_USE' || rawStatus === 'RESERVED' ? 'rented' : baseStatus;
@@ -155,7 +165,7 @@ function mapEquipment(e: Record<string, unknown>) {
   };
 }
 
-function mapOperator(o: Record<string, unknown>) {
+function mapOperator(o: Row) {
   return {
     id: String(o.id ?? ''),
     name: String(o.fullName ?? o.name ?? ''),
@@ -184,11 +194,11 @@ function mapBookingStatus(status: unknown): 'requested' | 'confirmed' | 'in_prog
   }
 }
 
-function mapBooking(b: Record<string, unknown>) {
-  const farmer = (b.farmer || {}) as Record<string, unknown>;
-  const field = (b.field || {}) as Record<string, unknown>;
-  const village = (b.village || {}) as Record<string, unknown>;
-  const service = (b.rentalService || {}) as Record<string, unknown>;
+function mapBooking(b: Row) {
+  const farmer = (b.farmer || {}) as Row;
+  const field = (b.field || {}) as Row;
+  const village = (b.village || {}) as Row;
+  const service = (b.rentalService || {}) as Row;
   const dateStr = String(b.requiredDate ?? b.createdAt ?? new Date().toISOString()).slice(0, 10);
   const startRaw = b.preferredStartTime ? String(b.preferredStartTime) : `${dateStr}T09:00:00Z`;
   const startIso = startRaw.includes('T') ? startRaw : `${dateStr}T${startRaw}`;
@@ -227,8 +237,8 @@ function mapBooking(b: Record<string, unknown>) {
   };
 }
 
-function mapInvoice(inv: Record<string, unknown>) {
-  const farmer = (inv.farmer || {}) as Record<string, unknown>;
+function mapInvoice(inv: Row) {
+  const farmer = (inv.farmer || {}) as Row;
   const rawStatus = String(inv.status ?? '').toUpperCase();
   const paymentStatus =
     rawStatus === 'PAID' ? 'paid' : rawStatus === 'PARTIALLY_PAID' ? 'partial' : 'unpaid';
@@ -253,7 +263,7 @@ function mapInvoice(inv: Record<string, unknown>) {
   };
 }
 
-function mapPayment(p: Record<string, unknown>) {
+function mapPayment(p: Row) {
   const rawMethod = String(p.payment_method ?? p.paymentMethod ?? 'cash').toLowerCase();
   const method = rawMethod === 'upi' ? 'upi' : rawMethod === 'cash' ? 'cash' : 'credit_adjustment';
   return {
@@ -268,11 +278,11 @@ function mapPayment(p: Record<string, unknown>) {
   };
 }
 
-function mapDashboardToOverview(stats: Record<string, unknown>) {
-  const farmers = (stats.farmers || {}) as Record<string, unknown>;
-  const equipment = (stats.equipment || {}) as Record<string, unknown>;
-  const bookings = (stats.bookings || {}) as Record<string, unknown>;
-  const financials = (stats.financials || {}) as Record<string, unknown>;
+function mapDashboardToOverview(stats: Row) {
+  const farmers = (stats.farmers || {}) as Row;
+  const equipment = (stats.equipment || {}) as Row;
+  const bookings = (stats.bookings || {}) as Row;
+  const financials = (stats.financials || {}) as Row;
   return {
     farmer_count: Number(farmers.totalRegistered ?? 0),
     equipment_count: Number(equipment.total ?? 0),
@@ -305,6 +315,26 @@ function mapDashboardToOverview(stats: Record<string, unknown>) {
     service_due_equipment: [],
   };
 }
+
+// GET list endpoints: frontend path -> backend1 path + row mapper
+const LIST_ROUTES: Record<string, { path: string; map: (row: Row) => unknown }> = {
+  '/api/users': { path: '/api/auth/users', map: mapUser },
+  '/api/farmers': { path: '/api/farmers', map: mapFarmer },
+  '/api/fields': { path: '/api/fields', map: mapField },
+  '/api/equipment': { path: '/api/equipment', map: mapEquipment },
+  '/api/operators': { path: '/api/operators', map: mapOperator },
+  '/api/bookings': { path: '/api/bookings', map: mapBooking },
+  '/api/invoices': { path: '/api/invoices', map: mapInvoice },
+  '/api/payments': { path: '/api/payments', map: mapPayment },
+};
+
+// Endpoints that only differ by name (rows are passed through unmapped)
+const RENAMED_ROUTES: Record<string, string> = {
+  '/api/fuel-logs': '/api/fuel',
+  '/api/spare-parts': '/api/inventory',
+  '/api/tools': '/api/tool-rentals',
+  '/api/tools/rentals': '/api/tool-rentals',
+};
 
 // Raw HTTP call to backend1
 async function rawFetch<T>(path: string, opts: RequestOptions = {}): Promise<Backend1Envelope<T>> {
@@ -370,12 +400,12 @@ export async function apiRequestWithMeta<T>(
 
   // Auth login: map { email, password } -> { username, password }
   if (pathname === '/api/auth/login' && method === 'POST') {
-    const body = (opts.body || {}) as Record<string, unknown>;
+    const body = (opts.body || {}) as Row;
     const payload = {
       username: String(body.username ?? body.email ?? '').trim(),
       password: String(body.password ?? ''),
     };
-    const env = await rawFetch<{ accessToken: string; user: Record<string, unknown> }>(
+    const env = await rawFetch<{ accessToken: string; user: Row }>(
       '/api/auth/login',
       { method: 'POST', body: payload, auth: false }
     );
@@ -393,14 +423,30 @@ export async function apiRequestWithMeta<T>(
 
   // Auth me
   if (pathname === '/api/auth/me') {
-    const env = await rawFetch<Record<string, unknown>>('/api/auth/me', opts);
+    const env = await rawFetch<Row>('/api/auth/me', opts);
     return { data: mapUser(env.data || {}) as T, totalCount: null };
   }
 
   // Dashboard analytics overview
   if (pathname === '/api/analytics/overview') {
-    const env = await rawFetch<Record<string, unknown>>('/api/dashboard/stats');
+    const env = await rawFetch<Row>('/api/dashboard/stats');
     return { data: mapDashboardToOverview(env.data || {}) as T, totalCount: null };
+  }
+
+  // Plain lists: fetch rows and map each one to its UI shape
+  const list = method === 'GET' ? LIST_ROUTES[pathname] : undefined;
+  if (list) {
+    const env = await rawFetch<Row[]>(`${list.path}${qs}`);
+    const items = (Array.isArray(env.data) ? env.data : []).map(list.map);
+    return { data: items as T, totalCount: env.meta?.total ?? items.length };
+  }
+
+  // Same data under a different backend1 path
+  const renamed = RENAMED_ROUTES[pathname];
+  if (renamed) {
+    const env = await rawFetch<Row[]>(`${renamed}${qs}`, opts);
+    const rows = Array.isArray(env.data) ? env.data : null;
+    return { data: (rows ?? []) as T, totalCount: rows?.length ?? null };
   }
 
   // Maintenance alerts
@@ -408,22 +454,9 @@ export async function apiRequestWithMeta<T>(
     return { data: [] as unknown as T, totalCount: 0 };
   }
 
-  // Users list
-  if (pathname === '/api/users' && method === 'GET') {
-    const env = await rawFetch<Record<string, unknown>[]>('/api/auth/users');
-    const items = (Array.isArray(env.data) ? env.data : []).map(mapUser);
-    return { data: items as T, totalCount: items.length };
-  }
-
   // Create user
   if (pathname === '/api/users' && method === 'POST') {
-    const body = (opts.body || {}) as Record<string, unknown>;
-    const roleMap: Record<string, string> = {
-      owner: 'ADMIN',
-      manager: 'MANAGER',
-      staff: 'ACCOUNTANT',
-      operator: 'OPERATOR',
-    };
+    const body = (opts.body || {}) as Row;
     const email = String(body.email ?? '').trim();
     const rawUsername = String(body.username ?? (email.includes('@') ? email.split('@')[0] : email)).trim();
     const providedMobile = String(body.mobileNumber ?? '').replace(/\D/g, '');
@@ -434,24 +467,18 @@ export async function apiRequestWithMeta<T>(
       email: email.includes('@') ? email : null,
       mobileNumber: providedMobile.length >= 10 ? providedMobile.slice(-10) : fallbackMobile,
       password: String(body.password ?? ''),
-      role: roleMap[String(body.role ?? 'staff').toLowerCase()] || String(body.role ?? 'ACCOUNTANT').toUpperCase(),
+      role: BACKEND_ROLES[String(body.role ?? 'staff').toLowerCase()] || String(body.role ?? 'ACCOUNTANT').toUpperCase(),
       language: 'HI',
     };
-    const env = await rawFetch<Record<string, unknown>>('/api/auth/users', { method: 'POST', body: payload });
+    const env = await rawFetch<Row>('/api/auth/users', { method: 'POST', body: payload });
     return { data: mapUser(env.data || {}) as T, totalCount: null };
   }
 
   // Update / activate / deactivate user
   if (/^\/api\/users\/[^/]+$/.test(pathname) && method === 'PATCH') {
     const id = pathname.split('/').pop();
-    const body = (opts.body || {}) as Record<string, unknown>;
-    const roleMap: Record<string, string> = {
-      owner: 'ADMIN',
-      manager: 'MANAGER',
-      staff: 'ACCOUNTANT',
-      operator: 'OPERATOR',
-    };
-    const payload: Record<string, unknown> = {};
+    const body = (opts.body || {}) as Row;
+    const payload: Row = {};
     if (body.active !== undefined) payload.isActive = Boolean(body.active);
     if (body.isActive !== undefined) payload.isActive = Boolean(body.isActive);
     if (body.name !== undefined) payload.fullName = String(body.name).trim();
@@ -459,26 +486,19 @@ export async function apiRequestWithMeta<T>(
     if (body.email !== undefined) payload.email = body.email;
     if (body.mobileNumber !== undefined) payload.mobileNumber = body.mobileNumber;
     if (body.role !== undefined) {
-      payload.role = roleMap[String(body.role).toLowerCase()] || String(body.role).toUpperCase();
+      payload.role = BACKEND_ROLES[String(body.role).toLowerCase()] || String(body.role).toUpperCase();
     }
-    const env = await rawFetch<Record<string, unknown>>(`/api/auth/users/${id}`, {
+    const env = await rawFetch<Row>(`/api/auth/users/${id}`, {
       method: 'PATCH',
       body: payload,
     });
     return { data: mapUser(env.data || {}) as T, totalCount: null };
   }
 
-  // Farmers list
-  if (pathname === '/api/farmers' && method === 'GET') {
-    const env = await rawFetch<Record<string, unknown>[]>(`/api/farmers${qs}`);
-    const items = (Array.isArray(env.data) ? env.data : []).map(mapFarmer);
-    return { data: items as T, totalCount: env.meta?.total ?? items.length };
-  }
-
   // Create or update farmer (map { name, phone, village, district, notes } -> backend1 schema + resolve villageId)
   if ((pathname === '/api/farmers' && method === 'POST') || (/^\/api\/farmers\/[^/]+$/.test(pathname) && method === 'PATCH')) {
-    const body = (opts.body || {}) as Record<string, unknown>;
-    const payload: Record<string, unknown> = {};
+    const body = (opts.body || {}) as Row;
+    const payload: Row = {};
     if (body.name !== undefined || body.fullName !== undefined) {
       payload.fullName = String(body.fullName ?? body.name ?? '').trim();
     }
@@ -513,17 +533,17 @@ export async function apiRequestWithMeta<T>(
         payload.villageId = created.data!.id;
       }
     }
-    const env = await rawFetch<Record<string, unknown>>(pathname, { method, body: payload });
+    const env = await rawFetch<Row>(pathname, { method, body: payload });
     return { data: mapFarmer(env.data || {}) as T, totalCount: null };
   }
 
   // Farmer detail
   if (/^\/api\/farmers\/[^/]+$/.test(pathname) && method === 'GET') {
-    const env = await rawFetch<Record<string, unknown>>(pathname);
+    const env = await rawFetch<Row>(pathname);
     const f = env.data || {};
     const mapped = mapFarmer(f);
     const fields = (Array.isArray(f.fields) ? f.fields : []).map((x) =>
-      mapField(x as Record<string, unknown>)
+      mapField(x as Row)
     );
     return {
       data: {
@@ -544,60 +564,18 @@ export async function apiRequestWithMeta<T>(
     };
   }
 
-  // Fields list
-  if (pathname === '/api/fields' && method === 'GET') {
-    const env = await rawFetch<Record<string, unknown>[]>(`/api/fields${qs}`);
-    const items = (Array.isArray(env.data) ? env.data : []).map(mapField);
-    return { data: items as T, totalCount: items.length };
-  }
-
-  // Equipment list
-  if (pathname === '/api/equipment' && method === 'GET') {
-    const env = await rawFetch<Record<string, unknown>[]>(`/api/equipment${qs}`);
-    const items = (Array.isArray(env.data) ? env.data : []).map(mapEquipment);
-    return { data: items as T, totalCount: env.meta?.total ?? items.length };
-  }
-
-  // Operators list
-  if (pathname === '/api/operators' && method === 'GET') {
-    const env = await rawFetch<Record<string, unknown>[]>(`/api/operators${qs}`);
-    const items = (Array.isArray(env.data) ? env.data : []).map(mapOperator);
-    return { data: items as T, totalCount: items.length };
-  }
-
-  // Bookings list
-  if (pathname === '/api/bookings' && method === 'GET') {
-    const env = await rawFetch<Record<string, unknown>[]>(`/api/bookings${qs}`);
-    const items = (Array.isArray(env.data) ? env.data : []).map(mapBooking);
-    return { data: items as T, totalCount: env.meta?.total ?? items.length };
-  }
-
   // Booking status update
   if (/^\/api\/bookings\/[^/]+$/.test(pathname) && method === 'PATCH') {
-    const body = (opts.body || {}) as Record<string, unknown>;
-    const patched: Record<string, unknown> = { ...body };
+    const body = (opts.body || {}) as Row;
+    const patched: Row = { ...body };
     if (typeof patched.status === 'string') {
       patched.status = patched.status.toUpperCase();
     }
-    const env = await rawFetch<Record<string, unknown>>(pathname, { method: 'PATCH', body: patched });
+    const env = await rawFetch<Row>(pathname, { method: 'PATCH', body: patched });
     return { data: mapBooking(env.data || {}) as T, totalCount: null };
   }
 
-  // Invoices list
-  if (pathname === '/api/invoices' && method === 'GET') {
-    const env = await rawFetch<Record<string, unknown>[]>(`/api/invoices${qs}`);
-    const items = (Array.isArray(env.data) ? env.data : []).map(mapInvoice);
-    return { data: items as T, totalCount: items.length };
-  }
-
-  // Payments list
-  if (pathname === '/api/payments' && method === 'GET') {
-    const env = await rawFetch<Record<string, unknown>[]>(`/api/payments${qs}`);
-    const items = (Array.isArray(env.data) ? env.data : []).map(mapPayment);
-    return { data: items as T, totalCount: items.length };
-  }
-
-  // Fuel logs routes
+  // Not provided by backend1 yet
   if (pathname === '/api/fuel-logs/summary') {
     return {
       data: {
@@ -607,33 +585,8 @@ export async function apiRequestWithMeta<T>(
       totalCount: null,
     };
   }
-  if (pathname === '/api/fuel-logs') {
-    const env = await rawFetch<Record<string, unknown>[]>(`/api/fuel${qs}`, opts);
-    return {
-      data: (Array.isArray(env.data) ? env.data : []) as T,
-      totalCount: Array.isArray(env.data) ? env.data.length : null,
-    };
-  }
-
-  // Spare parts routes
   if (pathname === '/api/spare-parts/usage') {
     return { data: [] as unknown as T, totalCount: 0 };
-  }
-  if (pathname === '/api/spare-parts') {
-    const env = await rawFetch<Record<string, unknown>[]>(`/api/inventory${qs}`, opts);
-    return {
-      data: (Array.isArray(env.data) ? env.data : []) as T,
-      totalCount: Array.isArray(env.data) ? env.data.length : null,
-    };
-  }
-
-  // Small tools routes
-  if (pathname === '/api/tools' || pathname === '/api/tools/rentals') {
-    const env = await rawFetch<Record<string, unknown>[]>(`/api/tool-rentals${qs}`, opts);
-    return {
-      data: (Array.isArray(env.data) ? env.data : []) as T,
-      totalCount: Array.isArray(env.data) ? env.data.length : null,
-    };
   }
 
   // Jobs / schedules / maintenance passthrough (unwrap backend1 envelope)
