@@ -3,10 +3,11 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Plus, Phone, Pencil, Trash2, Calendar, Loader2 } from 'lucide-react';
 import { apiRequest, ApiError, cleanMobile } from '@/lib/api';
-import { formatDateTime } from '@/lib/format';
+import { formatDateTime, formatINR, paiseToRupees } from '@/lib/format';
 import { useAuth } from '@/context/AuthContext';
 import { useToast } from '@/context/ToastContext';
-import type { Booking, Operator } from '@/types';
+import { WAGE_FIELDS, WAGE_UNITS } from '@/lib/wages';
+import type { Booking, Operator, WageType } from '@/types';
 import {
   PageHeader,
   Card,
@@ -22,6 +23,8 @@ import {
   btnSecondary,
 } from '@/components/ui';
 
+const EMPTY_FORM = { name: '', phone: '', active: true, wage_type: 'HOURLY' as WageType, wage_rupees: '' };
+
 export default function OperatorsPage() {
   const { isManager } = useAuth();
   const toast = useToast();
@@ -32,7 +35,7 @@ export default function OperatorsPage() {
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<Operator | null>(null);
   const [saving, setSaving] = useState(false);
-  const [form, setForm] = useState({ name: '', phone: '', active: true });
+   const [form, setForm] = useState(EMPTY_FORM);
 
   const [schedOpen, setSchedOpen] = useState(false);
   const [schedOperator, setSchedOperator] = useState<Operator | null>(null);
@@ -60,13 +63,19 @@ export default function OperatorsPage() {
 
   const openCreate = () => {
     setEditing(null);
-    setForm({ name: '', phone: '', active: true });
+    setForm(EMPTY_FORM);
     setFormOpen(true);
   };
 
   const openEdit = (op: Operator) => {
     setEditing(op);
-    setForm({ name: op.name, phone: op.phone || '', active: op.active });
+    setForm({
+      name: op.name,
+      phone: op.phone || '',
+      active: op.active,
+      wage_type: op.wage_type,
+      wage_rupees: paiseToRupees(op.wage_rate_paise),
+    });
     setFormOpen(true);
   };
 
@@ -92,6 +101,8 @@ export default function OperatorsPage() {
       mobileNumber: cleanMobile(form.phone),
       employmentStatus: form.active ? 'ACTIVE' : 'INACTIVE',
       isAvailable: form.active,
+      wageType: form.wage_type,
+      [WAGE_FIELDS[form.wage_type]]: Number(form.wage_rupees),
     };
     setSaving(true);
     try {
@@ -168,6 +179,11 @@ export default function OperatorsPage() {
                         <Phone className="w-3 h-3" />
                         {op.phone || 'No phone recorded'}
                       </p>
+                      <p className="text-xs text-slate-500 mt-0.5">
+                        {Number(op.wage_rate_paise) > 0
+                          ? `${formatINR(op.wage_rate_paise, true)} per ${WAGE_UNITS[op.wage_type]}`
+                          : 'Pay rate not set'}
+                      </p>
                     </div>
                   </div>
                   <StatusBadge status={op.active ? 'active' : 'inactive'} />
@@ -243,6 +259,32 @@ export default function OperatorsPage() {
               placeholder="9893012001"
             />
           </InputField>
+          <div className="grid grid-cols-2 gap-3">
+            <InputField label="Paid By" required>
+              <select
+                value={form.wage_type}
+                onChange={(e) => setForm({ ...form, wage_type: e.target.value as WageType })}
+                className={inputCls}
+              >
+                <option value="HOURLY">Hour</option>
+                <option value="DAILY">Day</option>
+                <option value="MONTHLY_SALARY">Month</option>
+              </select>
+            </InputField>
+            <InputField label={`Pay per ${WAGE_UNITS[form.wage_type]} (₹)`} required>
+              <input
+                required
+                type="number"
+                min="1"
+                step="0.01"
+                value={form.wage_rupees}
+                onChange={(e) => setForm({ ...form, wage_rupees: e.target.value })}
+                className={inputCls}
+                placeholder={form.wage_type === 'HOURLY' ? '120' : form.wage_type === 'DAILY' ? '650' : '18000'}
+              />
+            </InputField>
+          </div>
+          <p className="text-xs text-slate-500">A new rate applies to jobs completed from now on.</p>
           <label className="flex items-center gap-2 text-sm text-slate-700 cursor-pointer">
             <input
               type="checkbox"
