@@ -29,7 +29,6 @@
 15. **Operator Pay** — Unpaid hours and wages per operator (hourly, daily or monthly), bonus and deduction, payment history; the same work or month cannot be paid twice.
 16. **Subsidy Claims** — Claim amount from purchase cost and percentage, application details, status, money received and pending.
 
-
 ## Local Setup
 
 ### 1. Database & Backend

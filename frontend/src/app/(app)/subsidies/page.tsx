@@ -1,17 +1,17 @@
 'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
-import { Landmark, Plus, Loader2, CheckCircle2, Clock } from 'lucide-react';
+import { CheckCircle2, Hourglass, Landmark, Loader2, Pencil, Plus } from 'lucide-react';
 import { apiRequest, ApiError } from '@/lib/api';
-import { useAuth } from '@/context/AuthContext';
+import { formatDate, formatINR, labelize, paiseToRupees, toLocalDateTimeInput } from '@/lib/format';
 import { useToast } from '@/context/ToastContext';
-import type { Equipment } from '@/types';
+import type { Equipment, SubsidyClaim } from '@/types';
 import {
   PageHeader,
   Card,
   StatCard,
-  Modal,
   StatusBadge,
+  Modal,
   LoadingState,
   ErrorState,
   EmptyState,
@@ -21,70 +21,60 @@ import {
   btnSecondary,
 } from '@/components/ui';
 
-interface SubsidyClaim {
-  id: string;
-  claim_code?: string;
-  claimCode?: string;
-  equipment_id?: string;
-  equipment_name?: string;
-  equipmentName?: string;
-  scheme_name?: string;
-  schemeName?: string;
-  eligibility_basis?: string;
-  purchase_cost?: number | string;
-  subsidy_percent?: number | string;
-  claim_amount?: number | string;
-  amount_received?: number | string;
-  pending_amount?: number | string;
-  status: string;
-  application_ref?: string | null;
-  remarks?: string | null;
-}
+// "Partially received" and "received" are set from the amount received
+const STATUSES = ['draft', 'applied', 'under_verification', 'approved', 'rejected'];
+const STATUS_TONES: Record<string, string> = {
+  applied: 'in_progress',
+  under_verification: 'in_progress',
+  approved: 'warning',
+  partially_received: 'partial',
+  received: 'paid',
+  rejected: 'overdue',
+};
 
-const SUBSIDY_STATUSES = [
-  'DRAFT',
-  'APPLIED',
-  'UNDER_VERIFICATION',
-  'APPROVED',
-  'PARTIALLY_RECEIVED',
-  'RECEIVED',
-  'REJECTED',
-];
+const EMPTY_FORM = {
+  equipment_id: '',
+  scheme_name: '',
+  eligibility_basis: '',
+  purchase_rupees: '',
+  percent: '40',
+  application_ref: '',
+  application_date: '',
+  remarks: '',
+};
+
+const toDateInput = (iso: string | null) => (iso ? toLocalDateTimeInput(iso).slice(0, 10) : '');
 
 export default function SubsidiesPage() {
-  const { user } = useAuth();
-  const canAccess = user?.role === 'owner' || user?.role === 'staff';
   const toast = useToast();
   const [claims, setClaims] = useState<SubsidyClaim[]>([]);
-  const [equipment, setEquipment] = useState<Equipment[]>([]);
+  const [machines, setMachines] = useState<Equipment[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
 
   const [createOpen, setCreateOpen] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [form, setForm] = useState({
-    equipmentId: '',
-    schemeName: 'SMAM Farm Machinery Subsidy (40%)',
-    eligibilityBasis: 'Custom Hiring Centre equipment purchase under 40% subsidy scheme',
-    purchaseCost: '',
-    subsidyPercent: '40',
-    applicationRef: '',
+  const [form, setForm] = useState(EMPTY_FORM);
+  const [editing, setEditing] = useState<SubsidyClaim | null>(null);
+  const [update, setUpdate] = useState({
+    status: '',
+    received_rupees: '',
+    application_ref: '',
+    application_date: '',
+    approval_date: '',
     remarks: '',
   });
-
-  const [editTarget, setEditTarget] = useState<SubsidyClaim | null>(null);
-  const [editForm, setEditForm] = useState({ status: 'APPLIED', amountReceived: '', applicationRef: '', remarks: '' });
 
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const [cl, eq] = await Promise.all([
+      const [claimRows, equipment] = await Promise.all([
         apiRequest<SubsidyClaim[]>('/api/subsidies'),
         apiRequest<Equipment[]>('/api/equipment'),
       ]);
-      setClaims(Array.isArray(cl) ? cl : []);
-      setEquipment(Array.isArray(eq) ? eq : []);
+      setClaims(claimRows);
+      setMachines(equipment.filter((e) => !e.is_small_tool));
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Failed to load subsidy claims');
     } finally {
@@ -93,147 +83,147 @@ export default function SubsidiesPage() {
   }, []);
 
   useEffect(() => {
-    if (canAccess) load();
-    else setLoading(false);
-  }, [canAccess, load]);
+    load();
+  }, [load]);
 
-  if (!canAccess) {
-    return (
-      <Card className="p-8 text-center">
-        <h2 className="text-lg font-semibold text-slate-900">Access Restricted</h2>
-        <p className="text-sm text-slate-500 mt-1">Subsidy claim tracking is available to owners and accountants.</p>
-      </Card>
+  const openEdit = (claim: SubsidyClaim) => {
+    setUpdate({
+      status: STATUSES.includes(claim.status) ? claim.status : 'approved',
+      received_rupees: paiseToRupees(claim.received_paise),
+      application_ref: claim.application_ref ?? '',
+      application_date: toDateInput(claim.application_date),
+      approval_date: toDateInput(claim.approval_date),
+      remarks: claim.remarks ?? '',
+    });
+    setEditing(claim);
+  };
+
+  const save = async (request: () => Promise<unknown>, done: string, close: () => void) => {
+    setSaving(true);
+    try {
+      await request();
+      toast.success(done);
+      close();
+      load();
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : 'Failed to save the claim');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const onCreate = (e: React.FormEvent) => {
+    e.preventDefault();
+    const body = {
+      equipmentId: form.equipment_id,
+      schemeName: form.scheme_name.trim(),
+      eligibilityBasis: form.eligibility_basis.trim(),
+      purchaseCost: Number(form.purchase_rupees),
+      subsidyPercent: Number(form.percent),
+      applicationRef: form.application_ref.trim() || null,
+      applicationDate: form.application_date || null,
+      remarks: form.remarks.trim() || null,
+    };
+    save(() => apiRequest('/api/subsidies', { method: 'POST', body }), 'Subsidy claim added', () => setCreateOpen(false));
+  };
+
+  const onUpdate = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editing) return;
+    const body = {
+      status: update.status.toUpperCase(),
+      amountReceived: Number(update.received_rupees),
+      applicationRef: update.application_ref.trim() || null,
+      applicationDate: update.application_date || null,
+      approvalDate: update.approval_date || null,
+      remarks: update.remarks.trim() || null,
+    };
+    save(
+      () => apiRequest(`/api/subsidies/${editing.id}`, { method: 'PATCH', body }),
+      'Subsidy claim updated',
+      () => setEditing(null),
     );
-  }
-
-  const totalClaimed = claims.reduce((sum, c) => sum + Number(c.claim_amount ?? 0), 0);
-  const totalReceived = claims.reduce((sum, c) => sum + Number(c.amount_received ?? 0), 0);
-  const totalPending = claims.reduce((sum, c) => sum + Number(c.pending_amount ?? 0), 0);
-
-  const onCreate = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setSaving(true);
-    try {
-      await apiRequest('/api/subsidies', {
-        method: 'POST',
-        body: {
-          equipmentId: form.equipmentId,
-          schemeName: form.schemeName.trim(),
-          eligibilityBasis: form.eligibilityBasis.trim(),
-          purchaseCost: Number(form.purchaseCost),
-          subsidyPercent: Number(form.subsidyPercent || 40),
-          applicationRef: form.applicationRef.trim() || null,
-          remarks: form.remarks.trim() || null,
-        },
-      });
-      toast.success('Subsidy claim created');
-      setCreateOpen(false);
-      load();
-    } catch (err) {
-      toast.error(err instanceof ApiError ? err.message : 'Failed to create subsidy claim');
-    } finally {
-      setSaving(false);
-    }
   };
 
-  const onUpdate = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!editTarget) return;
-    setSaving(true);
-    try {
-      await apiRequest(`/api/subsidies/${editTarget.id}`, {
-        method: 'PATCH',
-        body: {
-          status: editForm.status,
-          amountReceived: editForm.amountReceived !== '' ? Number(editForm.amountReceived) : undefined,
-          applicationRef: editForm.applicationRef.trim() || null,
-          remarks: editForm.remarks.trim() || null,
-        },
-      });
-      toast.success('Subsidy claim updated');
-      setEditTarget(null);
-      load();
-    } catch (err) {
-      toast.error(err instanceof ApiError ? err.message : 'Failed to update subsidy claim');
-    } finally {
-      setSaving(false);
-    }
-  };
+  if (loading) return <LoadingState label="Loading subsidy claims..." />;
+  if (error) return <ErrorState message={error} onRetry={load} />;
+
+  const total = (key: 'claim_paise' | 'received_paise' | 'pending_paise') =>
+    formatINR(claims.filter((c) => c.status !== 'rejected').reduce((sum, c) => sum + Number(c[key]), 0), true);
 
   return (
     <div className="space-y-5">
       <PageHeader
         title="Subsidy Claims"
-        subtitle="Track 40% government machinery subsidy applications, approvals and received amounts"
+        subtitle="Track government subsidy on machines, such as the 40% claim for the new harvester"
         actions={
           <button
             type="button"
             onClick={() => {
-              setForm((f) => ({ ...f, equipmentId: equipment[0]?.id || '' }));
+              setForm(EMPTY_FORM);
               setCreateOpen(true);
             }}
             className={btnPrimary}
           >
-            <Plus className="w-4 h-4" /> New Claim
+            <Plus className="w-4 h-4" />
+            New Claim
           </button>
         }
       />
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <StatCard label="Total Claimed" value={`₹${totalClaimed.toFixed(0)}`} icon={Landmark} tone="blue" hint={`${claims.length} claim(s)`} />
-        <StatCard label="Received" value={`₹${totalReceived.toFixed(0)}`} icon={CheckCircle2} tone="green" hint="Credited subsidy" />
-        <StatCard label="Pending" value={`₹${totalPending.toFixed(0)}`} icon={Clock} tone="amber" hint="Awaiting disbursement" />
+        <StatCard label="Claimed" value={total('claim_paise')} icon={Landmark} tone="blue" hint="Not counting rejected claims" />
+        <StatCard label="Received" value={total('received_paise')} icon={CheckCircle2} tone="green" />
+        <StatCard label="Still to Come" value={total('pending_paise')} icon={Hourglass} tone="amber" />
       </div>
 
-      <Card>
-        {loading ? (
-          <LoadingState label="Loading subsidy claims..." />
-        ) : error ? (
-          <ErrorState message={error} onRetry={load} />
-        ) : claims.length === 0 ? (
-          <EmptyState title="No subsidy claims yet" description="Register a 40% subsidy claim for a harvester or tractor purchase." />
+      <Card className="overflow-hidden">
+        {claims.length === 0 ? (
+          <EmptyState title="No subsidy claims" description="Add a claim when you buy a machine that qualifies for a subsidy." />
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
                 <tr className="bg-slate-50/80 text-left text-xs font-semibold text-slate-500 uppercase tracking-wider">
-                  <th className="px-6 py-3">Claim / Scheme</th>
-                  <th className="px-4 py-3">Equipment</th>
-                  <th className="px-4 py-3 text-right">Purchase Cost</th>
-                  <th className="px-4 py-3 text-right">Claimed</th>
-                  <th className="px-4 py-3 text-right">Received</th>
+                  <th className="px-6 py-3">Machine</th>
+                  <th className="px-4 py-3">Scheme</th>
                   <th className="px-4 py-3">Status</th>
-                  <th className="px-6 py-3 text-right">Action</th>
+                  <th className="px-4 py-3 text-right">Claim</th>
+                  <th className="px-4 py-3 text-right">Received</th>
+                  <th className="px-4 py-3 text-right">Pending</th>
+                  <th className="px-6 py-3" />
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {claims.map((c) => (
-                  <tr key={c.id} className="hover:bg-emerald-50/20">
+                  <tr key={c.id} className="hover:bg-emerald-50/30 align-top">
                     <td className="px-6 py-3.5">
-                      <p className="font-medium text-slate-900">{c.scheme_name ?? c.schemeName}</p>
-                      <p className="text-xs text-slate-500">{c.claim_code ?? c.claimCode}{c.application_ref ? ` · Ref: ${c.application_ref}` : ''}</p>
+                      <p className="font-medium text-slate-900">{c.equipment_name}</p>
+                      <p className="text-xs text-slate-500">{c.code}</p>
                     </td>
-                    <td className="px-4 py-3.5 text-slate-700">{c.equipment_name ?? c.equipmentName ?? '—'}</td>
-                    <td className="px-4 py-3.5 text-right tabular-nums">₹{Number(c.purchase_cost ?? 0).toFixed(0)}</td>
-                    <td className="px-4 py-3.5 text-right tabular-nums font-medium">₹{Number(c.claim_amount ?? 0).toFixed(0)}</td>
-                    <td className="px-4 py-3.5 text-right tabular-nums text-emerald-700 font-semibold">₹{Number(c.amount_received ?? 0).toFixed(0)}</td>
+                    <td className="px-4 py-3.5 max-w-xs">
+                      <p className="text-slate-800">{c.scheme_name}</p>
+                      <p className="text-xs text-slate-500">
+                        {c.application_date ? `Applied ${formatDate(c.application_date)}` : 'Not applied yet'}
+                        {c.application_ref && ` · ${c.application_ref}`}
+                      </p>
+                      {c.approval_date && <p className="text-xs text-slate-500">Approved {formatDate(c.approval_date)}</p>}
+                      {c.remarks && <p className="text-xs text-slate-500 mt-1">{c.remarks}</p>}
+                    </td>
                     <td className="px-4 py-3.5">
-                      <StatusBadge status={c.status === 'RECEIVED' ? 'paid' : c.status === 'REJECTED' ? 'cancelled' : 'warning'} label={c.status.replace(/_/g, ' ')} />
+                      <StatusBadge status={STATUS_TONES[c.status] ?? c.status} label={labelize(c.status)} />
                     </td>
+                    <td className="px-4 py-3.5 text-right tabular-nums text-slate-900">
+                      {formatINR(c.claim_paise, true)}
+                      <p className="text-xs text-slate-500">
+                        {c.subsidy_percent}% of {formatINR(c.purchase_cost_paise, true)}
+                      </p>
+                    </td>
+                    <td className="px-4 py-3.5 text-right tabular-nums text-emerald-700">{formatINR(c.received_paise, true)}</td>
+                    <td className="px-4 py-3.5 text-right tabular-nums text-amber-700">{formatINR(c.pending_paise, true)}</td>
                     <td className="px-6 py-3.5 text-right">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setEditTarget(c);
-                          setEditForm({
-                            status: c.status,
-                            amountReceived: String(c.amount_received ?? 0),
-                            applicationRef: c.application_ref || '',
-                            remarks: c.remarks || '',
-                          });
-                        }}
-                        className={btnSecondary}
-                      >
+                      <button type="button" onClick={() => openEdit(c)} className={`${btnSecondary} py-1.5 px-3 text-xs`}>
+                        <Pencil className="w-3.5 h-3.5" />
                         Update
                       </button>
                     </td>
@@ -245,65 +235,179 @@ export default function SubsidiesPage() {
         )}
       </Card>
 
-      <Modal open={createOpen} onClose={() => setCreateOpen(false)} title="New Subsidy Claim">
+      <Modal open={createOpen} onClose={() => setCreateOpen(false)} title="New Subsidy Claim" size="lg">
         <form onSubmit={onCreate} className="space-y-4">
-          <InputField label="Equipment" required>
-            <select required value={form.equipmentId} onChange={(e) => setForm({ ...form, equipmentId: e.target.value })} className={inputCls}>
-              {equipment.map((eq) => (
-                <option key={eq.id} value={eq.id}>{eq.name}</option>
+          <InputField label="Machine" required>
+            <select
+              required
+              value={form.equipment_id}
+              onChange={(e) => {
+                const machine = machines.find((m) => m.id === e.target.value);
+                setForm({
+                  ...form,
+                  equipment_id: e.target.value,
+                  purchase_rupees: machine?.purchase_cost_paise ? paiseToRupees(machine.purchase_cost_paise) : '',
+                });
+              }}
+              className={inputCls}
+            >
+              <option value="">Choose a machine</option>
+              {machines.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.name}
+                </option>
               ))}
             </select>
           </InputField>
           <InputField label="Scheme Name" required>
-            <input required value={form.schemeName} onChange={(e) => setForm({ ...form, schemeName: e.target.value })} className={inputCls} />
+            <input
+              required
+              minLength={3}
+              maxLength={200}
+              value={form.scheme_name}
+              onChange={(e) => setForm({ ...form, scheme_name: e.target.value })}
+              className={inputCls}
+              placeholder="SMAM Custom Hiring Centre Subsidy"
+            />
           </InputField>
-          <InputField label="Eligibility Basis" required>
-            <textarea required rows={2} value={form.eligibilityBasis} onChange={(e) => setForm({ ...form, eligibilityBasis: e.target.value })} className={inputCls} />
+          <InputField label="Why the Machine Qualifies" required>
+            <input
+              required
+              minLength={5}
+              value={form.eligibility_basis}
+              onChange={(e) => setForm({ ...form, eligibility_basis: e.target.value })}
+              className={inputCls}
+              placeholder="Registered custom hiring centre, new harvester"
+            />
           </InputField>
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid grid-cols-2 gap-3">
             <InputField label="Purchase Cost (₹)" required>
-              <input required type="number" min="1" value={form.purchaseCost} onChange={(e) => setForm({ ...form, purchaseCost: e.target.value })} className={inputCls} />
+              <input
+                required
+                type="number"
+                min="1"
+                step="0.01"
+                value={form.purchase_rupees}
+                onChange={(e) => setForm({ ...form, purchase_rupees: e.target.value })}
+                className={inputCls}
+              />
             </InputField>
-            <InputField label="Subsidy %">
-              <input type="number" min="1" max="100" value={form.subsidyPercent} onChange={(e) => setForm({ ...form, subsidyPercent: e.target.value })} className={inputCls} />
+            <InputField label="Subsidy (%)" required>
+              <input
+                required
+                type="number"
+                min="0.01"
+                max="100"
+                step="0.01"
+                value={form.percent}
+                onChange={(e) => setForm({ ...form, percent: e.target.value })}
+                className={inputCls}
+              />
+            </InputField>
+            <InputField label="Application Number">
+              <input
+                maxLength={120}
+                value={form.application_ref}
+                onChange={(e) => setForm({ ...form, application_ref: e.target.value })}
+                className={inputCls}
+              />
+            </InputField>
+            <InputField label="Applied On">
+              <input
+                type="date"
+                value={form.application_date}
+                onChange={(e) => setForm({ ...form, application_date: e.target.value })}
+                className={inputCls}
+              />
             </InputField>
           </div>
-          <InputField label="Application Reference">
-            <input value={form.applicationRef} onChange={(e) => setForm({ ...form, applicationRef: e.target.value })} className={inputCls} placeholder="Govt portal reference #" />
+          <InputField label="Remarks">
+            <input value={form.remarks} onChange={(e) => setForm({ ...form, remarks: e.target.value })} className={inputCls} />
           </InputField>
+          <p className="rounded-xl bg-slate-50 p-4 text-sm font-semibold text-slate-900">
+            Claim amount: {formatINR(Number(form.purchase_rupees) * Number(form.percent), true)}
+          </p>
           <div className="flex justify-end gap-2 pt-2">
-            <button type="button" onClick={() => setCreateOpen(false)} className={btnSecondary}>Cancel</button>
+            <button type="button" onClick={() => setCreateOpen(false)} className={btnSecondary}>
+              Cancel
+            </button>
             <button type="submit" disabled={saving} className={btnPrimary}>
               {saving && <Loader2 className="w-4 h-4 animate-spin" />}
-              Create Claim
+              Add Claim
             </button>
           </div>
         </form>
       </Modal>
 
-      <Modal open={Boolean(editTarget)} onClose={() => setEditTarget(null)} title={`Update Claim — ${editTarget?.claim_code ?? editTarget?.claimCode ?? ''}`}>
+      <Modal
+        open={Boolean(editing)}
+        onClose={() => setEditing(null)}
+        title={`Update ${editing?.code ?? ''}`}
+        subtitle={`${editing?.equipment_name ?? ''} · claim of ${formatINR(editing?.claim_paise, true)}`}
+      >
         <form onSubmit={onUpdate} className="space-y-4">
-          <InputField label="Status" required>
-            <select value={editForm.status} onChange={(e) => setEditForm({ ...editForm, status: e.target.value })} className={inputCls}>
-              {SUBSIDY_STATUSES.map((s) => (
-                <option key={s} value={s}>{s.replace(/_/g, ' ')}</option>
-              ))}
-            </select>
-          </InputField>
-          <InputField label="Amount Received (₹)">
-            <input type="number" min="0" step="0.01" value={editForm.amountReceived} onChange={(e) => setEditForm({ ...editForm, amountReceived: e.target.value })} className={inputCls} />
-          </InputField>
-          <InputField label="Application Reference">
-            <input value={editForm.applicationRef} onChange={(e) => setEditForm({ ...editForm, applicationRef: e.target.value })} className={inputCls} />
-          </InputField>
-          <InputField label="Remarks">
-            <textarea rows={2} value={editForm.remarks} onChange={(e) => setEditForm({ ...editForm, remarks: e.target.value })} className={inputCls} />
-          </InputField>
+          <div className="grid grid-cols-2 gap-3">
+            <InputField label="Status" required>
+              <select value={update.status} onChange={(e) => setUpdate({ ...update, status: e.target.value })} className={inputCls}>
+                {STATUSES.map((s) => (
+                  <option key={s} value={s}>
+                    {labelize(s)}
+                  </option>
+                ))}
+              </select>
+            </InputField>
+            <InputField label="Total Received So Far (₹)" required>
+              <input
+                required
+                type="number"
+                min="0"
+                max={paiseToRupees(editing?.claim_paise)}
+                step="0.01"
+                value={update.received_rupees}
+                onChange={(e) => setUpdate({ ...update, received_rupees: e.target.value })}
+                className={inputCls}
+              />
+            </InputField>
+            <InputField label="Application Number">
+              <input
+                maxLength={120}
+                value={update.application_ref}
+                onChange={(e) => setUpdate({ ...update, application_ref: e.target.value })}
+                className={inputCls}
+              />
+            </InputField>
+            <InputField label="Applied On">
+              <input
+                type="date"
+                value={update.application_date}
+                onChange={(e) => setUpdate({ ...update, application_date: e.target.value })}
+                className={inputCls}
+              />
+            </InputField>
+            <InputField label="Approved On">
+              <input
+                type="date"
+                value={update.approval_date}
+                onChange={(e) => setUpdate({ ...update, approval_date: e.target.value })}
+                className={inputCls}
+              />
+            </InputField>
+            <InputField label="Remarks">
+              <input
+                value={update.remarks}
+                onChange={(e) => setUpdate({ ...update, remarks: e.target.value })}
+                className={inputCls}
+              />
+            </InputField>
+          </div>
+          <p className="text-xs text-slate-500">Once money arrives, the status changes to partially received or received by itself.</p>
           <div className="flex justify-end gap-2 pt-2">
-            <button type="button" onClick={() => setEditTarget(null)} className={btnSecondary}>Cancel</button>
+            <button type="button" onClick={() => setEditing(null)} className={btnSecondary}>
+              Cancel
+            </button>
             <button type="submit" disabled={saving} className={btnPrimary}>
               {saving && <Loader2 className="w-4 h-4 animate-spin" />}
-              Save Changes
+              Save
             </button>
           </div>
         </form>

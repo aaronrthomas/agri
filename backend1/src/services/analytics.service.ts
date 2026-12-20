@@ -329,7 +329,8 @@ export const subsidyService = {
     if (amountReceived > claimAmount) {
       throw new BadRequestError(`Received amount (₹${amountReceived}) cannot exceed claim amount (₹${claimAmount})`);
     }
-        // Once money arrives, the amount decides whether the claim is partly or fully received
+
+    // Once money arrives, the amount decides whether the claim is partly or fully received
     const { PARTIALLY_RECEIVED, RECEIVED, REJECTED, APPROVED } = SubsidyStatus;
     let status: SubsidyStatus = data.status ?? existing.status;
     if (status !== REJECTED) {

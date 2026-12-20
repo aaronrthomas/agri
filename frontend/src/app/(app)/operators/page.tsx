@@ -35,7 +35,7 @@ export default function OperatorsPage() {
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<Operator | null>(null);
   const [saving, setSaving] = useState(false);
-   const [form, setForm] = useState(EMPTY_FORM);
+  const [form, setForm] = useState(EMPTY_FORM);
 
   const [schedOpen, setSchedOpen] = useState(false);
   const [schedOperator, setSchedOperator] = useState<Operator | null>(null);

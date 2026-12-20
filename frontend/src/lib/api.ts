@@ -1,17 +1,3 @@
-import type {
-  AnalyticsOverview,
-  Booking,
-  Equipment,
-  Farmer,
-  FuelLog,
-  Invoice,
-  Job,
-  MaintenanceRecord,
-  Payment,
-  SparePart,
-  ToolRental,
-} from '@/types';
-
 import { emitDataChanged } from './useLiveRefresh';
 
 export const API_BASE_URL = (
@@ -184,6 +170,7 @@ function mapEquipment(e: Row) {
     completed_jobs: Number(e.completedJobs ?? 0),
     total_fuel_cost_paise: rupeesToPaise(e.fuelCost),
     current_farmer_name: (e.currentFarmerName as string | null) ?? null,
+    purchase_cost_paise: e.purchaseCost ? rupeesToPaise(e.purchaseCost) : null,
     created_at: String(e.createdAt ?? new Date().toISOString()),
   };
 }
@@ -256,6 +243,55 @@ function mapOperator(o: Row) {
     linked_user_email: null,
     active_bookings_count: Number(o.activeJobsCount ?? 0),
     completed_jobs_count: Number(o.completedJobsCount ?? 0),
+    wage_type: String(o.wageType ?? 'MONTHLY_SALARY'),
+    wage_rate_paise: rupeesToPaise(
+      o.wageType === 'HOURLY' ? o.hourlyWage : o.wageType === 'DAILY' ? o.dailyWage : o.baseSalary,
+    ),
+    unpaid_hours: String(o.unpaidHours ?? 0),
+    unpaid_wage_paise: rupeesToPaise(o.unpaidWage),
+    unpaid_from: (o.unpaidFrom as string | null) ?? null,
+    unpaid_to: (o.unpaidTo as string | null) ?? null,
+    paid_until: (o.paidUntil as string | null) ?? null,
+  };
+}
+
+function mapOperatorPayment(p: Row) {
+  return {
+    id: String(p.id ?? ''),
+    code: String(p.payment_code ?? ''),
+    operator_name: String(p.fullName ?? ''),
+    period_start: String(p.period_start),
+    period_end: String(p.period_end),
+    hours: String(p.total_hours ?? 0),
+    base_paise: rupeesToPaise(p.base_amount),
+    bonus_paise: rupeesToPaise(p.bonus_amount),
+    deduction_paise: rupeesToPaise(p.deduction_amount),
+    net_paise: rupeesToPaise(p.net_amount),
+    method: String(p.payment_method ?? '').toLowerCase(),
+    reference: (p.transaction_ref as string | null) ?? null,
+    status: String(p.status ?? '').toLowerCase(),
+    paid_at: (p.paid_at as string | null) ?? null,
+  };
+}
+
+function mapSubsidyClaim(c: Row) {
+  const equipment = (c.equipment || {}) as Row;
+  return {
+    id: String(c.id ?? ''),
+    code: String(c.claim_code ?? ''),
+    equipment_name: String(equipment.name ?? ''),
+    scheme_name: String(c.scheme_name ?? ''),
+    eligibility_basis: String(c.eligibility_basis ?? ''),
+    purchase_cost_paise: rupeesToPaise(c.purchase_cost),
+    subsidy_percent: Number(c.subsidy_percent ?? 0),
+    claim_paise: rupeesToPaise(c.claim_amount),
+    received_paise: rupeesToPaise(c.amount_received),
+    pending_paise: rupeesToPaise(c.pending_amount),
+    application_ref: (c.application_ref as string | null) ?? null,
+    application_date: (c.application_date as string | null) ?? null,
+    approval_date: (c.approval_date as string | null) ?? null,
+    status: String(c.status ?? 'DRAFT').toLowerCase(),
+    remarks: (c.remarks as string | null) ?? null,
   };
 }
 
@@ -434,12 +470,15 @@ function mapPayment(p: Row) {
 
 // GET list endpoints: frontend path -> backend1 path + row mapper.
 // localSearch: backend1 has no search here, so the mapped rows are searched instead.
-const LIST_ROUTES: Record<string, { path: string; map: (row: Row) => Row; localSearch?: boolean }> = {
+// `key` names the list inside the response when it is not the response itself
+const LIST_ROUTES: Record<string, { path: string; map: (row: Row) => Row; localSearch?: boolean; key?: string }> = {
   '/api/users': { path: '/api/auth/users', map: mapUser },
   '/api/farmers': { path: '/api/farmers', map: mapFarmer },
   '/api/fields': { path: '/api/fields', map: mapField, localSearch: true },
   '/api/equipment': { path: '/api/equipment', map: mapEquipment },
   '/api/operators': { path: '/api/operators', map: mapOperator },
+  '/api/operators/payments': { path: '/api/operators/payments/report', map: mapOperatorPayment, key: 'payments' },
+  '/api/subsidies': { path: '/api/subsidies', map: mapSubsidyClaim, key: 'claims' },
   '/api/bookings': { path: '/api/bookings', map: mapBooking, localSearch: true },
   '/api/alerts/maintenance': { path: '/api/bookings?needsRescheduling=true', map: mapBooking },
   '/api/jobs': { path: '/api/jobs', map: mapJob },
@@ -558,98 +597,6 @@ export async function apiRequest<T>(path: string, opts: RequestOptions = {}): Pr
   return data;
 }
 
-function sumPaise<R>(rows: R[], amount: (row: R) => string | null | undefined): string {
-  return String(rows.reduce((total, row) => total + Number(amount(row) ?? 0), 0));
-}
-
-/** Dashboard figures, worked out from the same lists the other pages show */
-async function loadOverview(): Promise<AnalyticsOverview> {
-  const [farmers, equipment, bookings, jobs, invoices, payments, fuel, maintenance, parts, rentals] = await Promise.all([
-    apiRequest<Farmer[]>('/api/farmers'),
-    apiRequest<Equipment[]>('/api/equipment'),
-    apiRequest<Booking[]>('/api/bookings'),
-    apiRequest<Job[]>('/api/jobs'),
-    apiRequest<Invoice[]>('/api/invoices'),
-    apiRequest<Payment[]>('/api/payments'),
-    apiRequest<FuelLog[]>('/api/fuel-logs'),
-    apiRequest<MaintenanceRecord[]>('/api/maintenance'),
-    apiRequest<SparePart[]>('/api/spare-parts'),
-    apiRequest<ToolRental[]>('/api/tools/rentals'),
-  ]);
-
-  const completedJobs = jobs.filter((j) => j.farmer_confirmed);
-  const countStatus = (status: string) => equipment.filter((e) => (e.effective_status ?? e.status) === status).length;
-  const unpaid = invoices.filter((i) => Number(i.outstanding_paise) > 0);
-  const lowStock = parts.filter((p) => p.is_low_stock);
-
-  const now = new Date();
-  const months = [5, 4, 3, 2, 1, 0].map((ago) => new Date(now.getFullYear(), now.getMonth() - ago, 1));
-  const inMonth = (date: string, month: Date) => {
-    const d = new Date(date);
-    return d.getFullYear() === month.getFullYear() && d.getMonth() === month.getMonth();
-  };
-
-  return {
-    farmer_count: farmers.length,
-    equipment_count: equipment.length,
-    active_booking_count: bookings.filter((b) => ['requested', 'confirmed', 'in_progress'].includes(b.status)).length,
-    completed_job_count: completedJobs.length,
-    available_equipment_count: countStatus('available'),
-    rented_equipment_count: countStatus('rented'),
-    maintenance_equipment_count: countStatus('maintenance'),
-    retired_equipment_count: countStatus('retired'),
-    fuel_expense_paise: sumPaise(fuel, (f) => f.cost_paise),
-    fuel_litres_total: String(fuel.reduce((total, f) => total + Number(f.litres), 0)),
-    maintenance_cost_paise: sumPaise(maintenance, (m) => m.cost_paise),
-    maintenance_alert_count: bookings.filter((b) => b.needs_rescheduling).length,
-    low_stock_alert_count: lowStock.length,
-    overdue_tool_count: rentals.filter((r) => r.is_overdue).length,
-    bookings: (['requested', 'confirmed', 'in_progress', 'completed', 'cancelled'] as const).map((status) => ({
-      status,
-      count: bookings.filter((b) => b.status === status).length,
-    })),
-    billing: {
-      billed_paise: sumPaise(invoices, (i) => i.total_paise),
-      collected_paise: sumPaise(invoices, (i) => i.paid_paise),
-      outstanding_paise: sumPaise(invoices, (i) => i.outstanding_paise),
-    },
-    equipment_utilization: equipment
-      .filter((e) => !e.is_small_tool)
-      .map((e) => {
-        const done = completedJobs.filter((j) => j.equipment_id === e.id);
-        return {
-          id: e.id,
-          name: e.name,
-          category: e.category,
-          status: e.status,
-          engine_hours: e.engine_hours,
-          jobs_completed: done.length,
-          hours_worked: String(done.reduce((total, j) => total + Number(j.billable_hours), 0)),
-          revenue_paise: sumPaise(done, (j) => j.invoice_total_paise),
-          fuel_cost_paise: e.total_fuel_cost_paise ?? '0',
-        };
-      }),
-    monthly_revenue: months.map((month) => ({
-      label: month.toLocaleDateString('en-IN', { month: 'short', year: '2-digit' }),
-      billed_paise: sumPaise(invoices.filter((i) => inMonth(i.created_at, month)), (i) => i.total_paise),
-      collected_paise: sumPaise(payments.filter((p) => inMonth(p.created_at, month)), (p) => p.amount_paise),
-      fuel_paise: sumPaise(fuel.filter((f) => inMonth(f.filled_at, month)), (f) => f.cost_paise),
-      maintenance_paise: sumPaise(maintenance.filter((m) => inMonth(m.recorded_at, month)), (m) => m.cost_paise),
-    })),
-    village_dues: [...new Set(unpaid.map((i) => i.farmer_village ?? '—'))]
-      .map((village) => ({
-        village,
-        outstanding_paise: sumPaise(unpaid.filter((i) => (i.farmer_village ?? '—') === village), (i) => i.outstanding_paise),
-      }))
-      .sort((a, b) => Number(b.outstanding_paise) - Number(a.outstanding_paise))
-      .slice(0, 8),
-    low_stock_parts: lowStock,
-    service_due_equipment: equipment.filter(
-      (e) => e.service_due_hours && Number(e.engine_hours) >= Number(e.service_due_hours),
-    ),
-  };
-}
-
 export async function apiRequestWithMeta<T>(
   path: string,
   opts: RequestOptions = {}
@@ -686,11 +633,6 @@ export async function apiRequestWithMeta<T>(
     return { data: mapUser(env.data || {}) as T, totalCount: null };
   }
 
-  // Dashboard analytics overview
-  if (pathname === '/api/analytics/overview') {
-    return { data: (await loadOverview()) as T, totalCount: null };
-  }
-
   // Plain lists: fetch rows and map each one to its UI shape
   const list = method === 'GET' ? LIST_ROUTES[pathname] : undefined;
   if (list) {
@@ -703,8 +645,9 @@ export async function apiRequestWithMeta<T>(
       return value ? [[key, value]] : [];
     });
     const search = list.localSearch ? params.get('search') ?? '' : '';
-    const env = await rawFetch<Row[]>(`${list.path}${list.path.includes('?') ? '&' : '?'}${params}`);
-    const items = (Array.isArray(env.data) ? env.data : []).map(list.map);
+    const env = await rawFetch<Row[] | Row>(`${list.path}${list.path.includes('?') ? '&' : '?'}${params}`);
+    const rows = list.key ? (env.data as Row | undefined)?.[list.key] : env.data;
+    const items = (Array.isArray(rows) ? (rows as Row[]) : []).map(list.map);
     if (!filters.length && !search) return { data: items as T, totalCount: env.meta?.total ?? items.length };
     const matching = filterRows(items, filters, search);
     return { data: matching as T, totalCount: matching.length };

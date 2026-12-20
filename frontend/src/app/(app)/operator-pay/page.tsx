@@ -1,18 +1,18 @@
 'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
-import { Wallet, Plus, Loader2, CheckCircle2, HardHat } from 'lucide-react';
+import { Banknote, Clock, Loader2, Wallet } from 'lucide-react';
 import { apiRequest, ApiError } from '@/lib/api';
-import { formatDateTime } from '@/lib/format';
+import { formatDate, formatINR, labelize, paiseToRupees, rupeesToPaise, toLocalDateTimeInput } from '@/lib/format';
+import { WAGE_UNITS } from '@/lib/wages';
 import { useAuth } from '@/context/AuthContext';
 import { useToast } from '@/context/ToastContext';
-import type { Operator } from '@/types';
+import type { Operator, OperatorPayment } from '@/types';
 import {
   PageHeader,
   Card,
   StatCard,
   Modal,
-  StatusBadge,
   LoadingState,
   ErrorState,
   EmptyState,
@@ -22,58 +22,46 @@ import {
   btnSecondary,
 } from '@/components/ui';
 
-interface OperatorPaymentRow {
-  id: string;
-  operator_name?: string;
-  operatorName?: string;
-  period_start?: string;
-  period_end?: string;
-  net_amount?: number | string;
-  base_amount?: number | string;
-  bonus_amount?: number | string;
-  deduction_amount?: number | string;
-  payment_method?: string;
-  status?: string;
-  payment_date?: string;
+const thisMonth = () => toLocalDateTimeInput(new Date()).slice(0, 7);
+
+/** First and last moment of a month written as 2026-12 */
+function monthRange(month: string): { start: Date; end: Date } {
+  const [year, number] = month.split('-').map(Number);
+  return { start: new Date(year, number - 1, 1), end: new Date(year, number, 0, 23, 59, 59, 999) };
+}
+
+/** Salaried operators are owed this month's salary until it is paid; others are owed their logged work */
+function amountDue(op: Operator): number {
+  if (op.wage_type !== 'MONTHLY_SALARY') return Number(op.unpaid_wage_paise);
+  const paid = op.paid_until && new Date(op.paid_until) >= monthRange(thisMonth()).start;
+  return paid || !op.active ? 0 : Number(op.wage_rate_paise);
 }
 
 export default function OperatorPayPage() {
   const { user } = useAuth();
   const canPay = user?.role === 'owner' || user?.role === 'staff';
   const toast = useToast();
-  const [payments, setPayments] = useState<OperatorPaymentRow[]>([]);
   const [operators, setOperators] = useState<Operator[]>([]);
+  const [payments, setPayments] = useState<OperatorPayment[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const [open, setOpen] = useState(false);
+  const [payTarget, setPayTarget] = useState<Operator | null>(null);
   const [saving, setSaving] = useState(false);
-  const today = new Date().toISOString().slice(0, 10);
-  const monthStart = `${today.slice(0, 7)}-01`;
-  const [form, setForm] = useState({
-    operatorId: '',
-    periodStart: monthStart,
-    periodEnd: today,
-    bonusAmount: '0',
-    deductionAmount: '0',
-    paymentMethod: 'CASH',
-    transactionRef: '',
-    remarks: '',
-  });
+  const [form, setForm] = useState({ month: '', bonus: '', deduction: '', method: 'CASH', reference: '' });
 
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const [rep, ops] = await Promise.all([
-        apiRequest<{ payments?: OperatorPaymentRow[] } | OperatorPaymentRow[]>('/api/operators/payments/report'),
+      const [ops, paid] = await Promise.all([
         apiRequest<Operator[]>('/api/operators'),
+        apiRequest<OperatorPayment[]>('/api/operators/payments'),
       ]);
-      const rows = Array.isArray(rep) ? rep : Array.isArray(rep?.payments) ? rep.payments : [];
-      setPayments(rows);
-      setOperators(Array.isArray(ops) ? ops : []);
+      setOperators(ops);
+      setPayments(paid);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Failed to load operator payments');
+      setError(err instanceof ApiError ? err.message : 'Failed to load operator pay');
     } finally {
       setLoading(false);
     }
@@ -83,105 +71,183 @@ export default function OperatorPayPage() {
     load();
   }, [load]);
 
-  const totalPaid = payments.reduce((sum, p) => sum + Number(p.net_amount ?? 0), 0);
+  const openPay = (op: Operator) => {
+    setForm({ month: thisMonth(), bonus: '', deduction: '', method: 'CASH', reference: '' });
+    setPayTarget(op);
+  };
+
+  const salaried = payTarget?.wage_type === 'MONTHLY_SALARY';
+  const basePaise = payTarget ? Number(salaried ? payTarget.wage_rate_paise : payTarget.unpaid_wage_paise) : 0;
+  const netPaise = basePaise + rupeesToPaise(form.bonus) - rupeesToPaise(form.deduction);
 
   const onPay = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!payTarget) return;
+    const month = monthRange(form.month);
     setSaving(true);
     try {
       await apiRequest('/api/operators/payments', {
         method: 'POST',
         body: {
-          operatorId: form.operatorId,
-          periodStart: form.periodStart,
-          periodEnd: form.periodEnd,
-          bonusAmount: Number(form.bonusAmount || 0),
-          deductionAmount: Number(form.deductionAmount || 0),
-          paymentMethod: form.paymentMethod,
-          transactionRef: form.transactionRef.trim() || null,
-          markPaid: true,
-          remarks: form.remarks.trim() || null,
+          operatorId: payTarget.id,
+          periodStart: salaried ? month.start.toISOString() : payTarget.unpaid_from,
+          periodEnd: salaried ? month.end.toISOString() : payTarget.unpaid_to,
+          bonusAmount: Number(form.bonus),
+          deductionAmount: Number(form.deduction),
+          paymentMethod: form.method,
+          transactionRef: form.reference.trim() || null,
         },
       });
-      toast.success('Operator payment recorded');
-      setOpen(false);
+      toast.success(`Payment recorded for ${payTarget.name}`);
+      setPayTarget(null);
       load();
     } catch (err) {
-      toast.error(err instanceof ApiError ? err.message : 'Failed to record operator payment');
+      toast.error(err instanceof ApiError ? err.message : 'Failed to record payment');
     } finally {
       setSaving(false);
     }
   };
 
+  if (loading) return <LoadingState label="Loading operator pay..." />;
+  if (error) return <ErrorState message={error} onRetry={load} />;
+
+  const monthStart = monthRange(thisMonth()).start;
+  const paidThisMonth = payments.filter((p) => p.paid_at && new Date(p.paid_at) >= monthStart);
+  const shown = operators.filter((op) => op.active || amountDue(op) > 0);
+
   return (
     <div className="space-y-5">
-      <PageHeader
-        title="Operator Pay"
-        subtitle="Track operator salaries, hourly/daily wages, bonuses and deductions"
-        actions={
-          canPay && (
-            <button
-              type="button"
-              onClick={() => {
-                setForm((f) => ({ ...f, operatorId: operators[0]?.id || '' }));
-                setOpen(true);
-              }}
-              className={btnPrimary}
-            >
-              <Plus className="w-4 h-4" /> Pay Operator
-            </button>
-          )
-        }
-      />
+      <PageHeader title="Operator Pay" subtitle="Hours worked, wages due and payments made to machine operators" />
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <StatCard label="Total Disbursed" value={`₹${totalPaid.toFixed(0)}`} icon={Wallet} tone="green" hint={`${payments.length} payout(s)`} />
-        <StatCard label="Active Operators" value={operators.filter((o) => o.active).length} icon={HardHat} tone="blue" hint={`${operators.length} total`} />
-        <StatCard label="Paid Records" value={payments.filter((p) => p.status === 'PAID').length} icon={CheckCircle2} tone="green" hint="Settled" />
+        <StatCard
+          label="Due Now"
+          value={formatINR(operators.reduce((sum, op) => sum + amountDue(op), 0), true)}
+          icon={Wallet}
+          tone="amber"
+          hint={`${operators.filter((op) => amountDue(op) > 0).length} operator(s) to pay`}
+        />
+        <StatCard
+          label="Unpaid Hours"
+          value={operators.reduce((sum, op) => sum + Number(op.unpaid_hours), 0).toFixed(1)}
+          icon={Clock}
+          tone="blue"
+          hint="Logged from completed jobs"
+        />
+        <StatCard
+          label="Paid This Month"
+          value={formatINR(paidThisMonth.reduce((sum, p) => sum + Number(p.net_paise), 0), true)}
+          icon={Banknote}
+          tone="green"
+          hint={`${paidThisMonth.length} payment(s)`}
+        />
       </div>
 
-      <Card>
-        {loading ? (
-          <LoadingState label="Loading operator payouts..." />
-        ) : error ? (
-          <ErrorState message={error} onRetry={load} />
-        ) : payments.length === 0 ? (
-          <EmptyState title="No operator payouts yet" description="Record an operator salary or wage payout for completed work." />
+      <Card className="overflow-hidden">
+        <h2 className="px-6 py-4 border-b border-slate-100 font-semibold text-slate-900">Wages Due</h2>
+        {shown.length === 0 ? (
+          <EmptyState title="No operators" description="Add operators and their pay rate on the Operators page." />
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
                 <tr className="bg-slate-50/80 text-left text-xs font-semibold text-slate-500 uppercase tracking-wider">
                   <th className="px-6 py-3">Operator</th>
-                  <th className="px-4 py-3">Period</th>
-                  <th className="px-4 py-3 text-right">Base</th>
-                  <th className="px-4 py-3 text-right">Bonus / Ded.</th>
-                  <th className="px-4 py-3 text-right">Net Paid</th>
+                  <th className="px-4 py-3">Pay Rate</th>
+                  <th className="px-4 py-3">Unpaid Work</th>
+                  <th className="px-4 py-3 text-right">Hours</th>
+                  <th className="px-4 py-3 text-right">Due</th>
+                  {canPay && <th className="px-6 py-3" />}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {shown.map((op) => {
+                  const due = amountDue(op);
+                  const hasRate = Number(op.wage_rate_paise) > 0;
+                  return (
+                    <tr key={op.id} className="hover:bg-emerald-50/30">
+                      <td className="px-6 py-3.5">
+                        <p className="font-medium text-slate-900">{op.name}</p>
+                        <p className="text-xs text-slate-500">{op.phone}</p>
+                      </td>
+                      <td className="px-4 py-3.5 text-slate-600">
+                        {hasRate
+                          ? `${formatINR(op.wage_rate_paise, true)} per ${WAGE_UNITS[op.wage_type]}`
+                          : 'Not set. Edit it on the Operators page'}
+                      </td>
+                      <td className="px-4 py-3.5 text-xs text-slate-600">
+                        {op.unpaid_from ? `${formatDate(op.unpaid_from)} – ${formatDate(op.unpaid_to)}` : '—'}
+                      </td>
+                      <td className="px-4 py-3.5 text-right tabular-nums text-slate-700">{Number(op.unpaid_hours).toFixed(1)}</td>
+                      <td className="px-4 py-3.5 text-right tabular-nums font-semibold text-slate-900">
+                        {due > 0 ? formatINR(due, true) : <span className="font-normal text-slate-500">Nothing due</span>}
+                      </td>
+                      {canPay && (
+                        <td className="px-6 py-3.5 text-right">
+                          {/* A salaried operator can still be paid for an earlier month */}
+                          {(due > 0 || (op.wage_type === 'MONTHLY_SALARY' && hasRate)) && (
+                            <button
+                              type="button"
+                              onClick={() => openPay(op)}
+                              aria-label={`Pay ${op.name}`}
+                              className={`${btnSecondary} py-1.5 px-3 text-xs`}
+                            >
+                              Pay
+                            </button>
+                          )}
+                        </td>
+                      )}
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Card>
+
+      <Card className="overflow-hidden">
+        <h2 className="px-6 py-4 border-b border-slate-100 font-semibold text-slate-900">Payment History</h2>
+        {payments.length === 0 ? (
+          <EmptyState title="No payments yet" description="Payments you make to operators are listed here." />
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="bg-slate-50/80 text-left text-xs font-semibold text-slate-500 uppercase tracking-wider">
+                  <th className="px-6 py-3">Paid On</th>
+                  <th className="px-4 py-3">Operator</th>
+                  <th className="px-4 py-3">For</th>
+                  <th className="px-4 py-3 text-right">Hours</th>
+                  <th className="px-4 py-3 text-right">Wages</th>
+                  <th className="px-4 py-3 text-right">Bonus</th>
+                  <th className="px-4 py-3 text-right">Deduction</th>
                   <th className="px-4 py-3">Method</th>
-                  <th className="px-6 py-3">Status</th>
+                  <th className="px-6 py-3 text-right">Paid</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {payments.map((p) => (
-                  <tr key={p.id} className="hover:bg-emerald-50/20">
-                    <td className="px-6 py-3.5 font-medium text-slate-900">{p.operator_name ?? p.operatorName ?? '—'}</td>
-                    <td className="px-4 py-3.5 text-xs text-slate-600">
-                      {p.period_start ? String(p.period_start).slice(0, 10) : '—'} → {p.period_end ? String(p.period_end).slice(0, 10) : '—'}
+                  <tr key={p.id} className="hover:bg-emerald-50/30">
+                    <td className="px-6 py-3.5 text-xs text-slate-600 whitespace-nowrap">
+                      {p.paid_at ? formatDate(p.paid_at) : labelize(p.status)}
                     </td>
-                    <td className="px-4 py-3.5 text-right tabular-nums">₹{Number(p.base_amount ?? 0).toFixed(0)}</td>
-                    <td className="px-4 py-3.5 text-right text-xs tabular-nums">
-                      +₹{Number(p.bonus_amount ?? 0).toFixed(0)} / -₹{Number(p.deduction_amount ?? 0).toFixed(0)}
-                    </td>
-                    <td className="px-4 py-3.5 text-right tabular-nums font-semibold text-emerald-700">
-                      ₹{Number(p.net_amount ?? 0).toFixed(0)}
+                    <td className="px-4 py-3.5">
+                      <p className="font-medium text-slate-900">{p.operator_name}</p>
+                      <p className="text-xs text-slate-500">{p.code}</p>
                     </td>
                     <td className="px-4 py-3.5 text-xs text-slate-600">
-                      {p.payment_method ?? 'CASH'}
-                      {p.payment_date && <span className="block text-[11px] text-slate-400">{formatDateTime(p.payment_date)}</span>}
+                      {formatDate(p.period_start)} – {formatDate(p.period_end)}
                     </td>
-                    <td className="px-6 py-3.5">
-                      <StatusBadge status={p.status === 'PAID' ? 'paid' : 'warning'} label={p.status ?? 'PAID'} />
+                    <td className="px-4 py-3.5 text-right tabular-nums text-slate-700">{Number(p.hours).toFixed(1)}</td>
+                    <td className="px-4 py-3.5 text-right tabular-nums text-slate-700">{formatINR(p.base_paise, true)}</td>
+                    <td className="px-4 py-3.5 text-right tabular-nums text-slate-700">{formatINR(p.bonus_paise, true)}</td>
+                    <td className="px-4 py-3.5 text-right tabular-nums text-slate-700">{formatINR(p.deduction_paise, true)}</td>
+                    <td className="px-4 py-3.5 text-xs text-slate-600">
+                      {p.method === 'upi' ? 'UPI' : labelize(p.method)}
+                      {p.reference && <p className="text-slate-500">{p.reference}</p>}
                     </td>
+                    <td className="px-6 py-3.5 text-right tabular-nums font-semibold text-emerald-700">{formatINR(p.net_paise, true)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -190,51 +256,90 @@ export default function OperatorPayPage() {
         )}
       </Card>
 
-      <Modal open={open} onClose={() => setOpen(false)} title="Record Operator Payment">
+      <Modal
+        open={Boolean(payTarget)}
+        onClose={() => setPayTarget(null)}
+        title={`Pay ${payTarget?.name ?? ''}`}
+        subtitle={
+          salaried
+            ? 'Monthly salary. Each month can be paid once.'
+            : `${Number(payTarget?.unpaid_hours ?? 0).toFixed(1)} hours, ${formatDate(payTarget?.unpaid_from)} – ${formatDate(payTarget?.unpaid_to)}`
+        }
+      >
         <form onSubmit={onPay} className="space-y-4">
-          <InputField label="Operator" required>
-            <select required value={form.operatorId} onChange={(e) => setForm({ ...form, operatorId: e.target.value })} className={inputCls}>
-              {operators.map((op) => (
-                <option key={op.id} value={op.id}>{op.name}</option>
-              ))}
-            </select>
-          </InputField>
-          <div className="grid grid-cols-2 gap-4">
-            <InputField label="Period Start" required>
-              <input required type="date" value={form.periodStart} onChange={(e) => setForm({ ...form, periodStart: e.target.value })} className={inputCls} />
+          {salaried && (
+            <InputField label="Salary Month" required>
+              <input
+                required
+                type="month"
+                max={thisMonth()}
+                value={form.month}
+                onChange={(e) => setForm({ ...form, month: e.target.value })}
+                className={inputCls}
+              />
             </InputField>
-            <InputField label="Period End" required>
-              <input required type="date" value={form.periodEnd} onChange={(e) => setForm({ ...form, periodEnd: e.target.value })} className={inputCls} />
-            </InputField>
-          </div>
-          <div className="grid grid-cols-2 gap-4">
+          )}
+          <div className="grid grid-cols-2 gap-3">
             <InputField label="Bonus (₹)">
-              <input type="number" min="0" value={form.bonusAmount} onChange={(e) => setForm({ ...form, bonusAmount: e.target.value })} className={inputCls} />
+              <input
+                type="number"
+                min="0"
+                step="0.01"
+                value={form.bonus}
+                onChange={(e) => setForm({ ...form, bonus: e.target.value })}
+                className={inputCls}
+                placeholder="0"
+              />
             </InputField>
             <InputField label="Deduction (₹)">
-              <input type="number" min="0" value={form.deductionAmount} onChange={(e) => setForm({ ...form, deductionAmount: e.target.value })} className={inputCls} />
+              <input
+                type="number"
+                min="0"
+                max={paiseToRupees(basePaise)}
+                step="0.01"
+                value={form.deduction}
+                onChange={(e) => setForm({ ...form, deduction: e.target.value })}
+                className={inputCls}
+                placeholder="0"
+              />
             </InputField>
           </div>
-          <div className="grid grid-cols-2 gap-4">
-            <InputField label="Method">
-              <select value={form.paymentMethod} onChange={(e) => setForm({ ...form, paymentMethod: e.target.value })} className={inputCls}>
+          <div className="grid grid-cols-2 gap-3">
+            <InputField label="Payment Method" required>
+              <select value={form.method} onChange={(e) => setForm({ ...form, method: e.target.value })} className={inputCls}>
                 <option value="CASH">Cash</option>
                 <option value="UPI">UPI</option>
                 <option value="BANK_TRANSFER">Bank Transfer</option>
               </select>
             </InputField>
-            <InputField label="Reference #">
-              <input value={form.transactionRef} onChange={(e) => setForm({ ...form, transactionRef: e.target.value })} className={inputCls} />
+            <InputField label="Reference">
+              <input
+                maxLength={120}
+                value={form.reference}
+                onChange={(e) => setForm({ ...form, reference: e.target.value })}
+                className={inputCls}
+                placeholder="UPI or bank reference"
+              />
             </InputField>
           </div>
-          <InputField label="Remarks">
-            <textarea rows={2} value={form.remarks} onChange={(e) => setForm({ ...form, remarks: e.target.value })} className={inputCls} />
-          </InputField>
+          <div className="rounded-xl bg-slate-50 p-4 text-sm space-y-1.5">
+            <div className="flex justify-between text-slate-600">
+              <span>{salaried ? 'Salary' : 'Wages'}</span>
+              <span className="tabular-nums">{formatINR(basePaise)}</span>
+            </div>
+            <div className="flex justify-between font-semibold text-slate-900">
+              <span>Amount to pay</span>
+              <span className="tabular-nums">{formatINR(netPaise)}</span>
+            </div>
+          </div>
+          <p className="text-xs text-slate-500">This records the payment. Hand over or transfer the money yourself.</p>
           <div className="flex justify-end gap-2 pt-2">
-            <button type="button" onClick={() => setOpen(false)} className={btnSecondary}>Cancel</button>
-            <button type="submit" disabled={saving} className={btnPrimary}>
+            <button type="button" onClick={() => setPayTarget(null)} className={btnSecondary}>
+              Cancel
+            </button>
+            <button type="submit" disabled={saving || netPaise <= 0} className={btnPrimary}>
               {saving && <Loader2 className="w-4 h-4 animate-spin" />}
-              Save Payout
+              Record Payment
             </button>
           </div>
         </form>

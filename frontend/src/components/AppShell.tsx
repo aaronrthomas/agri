@@ -122,7 +122,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           {/* Center: Floating White Pill Primary Nav + Dark Icon Pills */}
           <nav
             aria-label="Primary navigation"
-            className="hidden xl:flex flex-1 items-center justify-center gap-2 min-w-0 overflow-x-auto px-2"
+            className="hidden xl:flex flex-1 items-center justify-center gap-1.5 min-w-0 overflow-x-auto px-1"
           >
             <div className="flex items-center bg-white rounded-full p-1 shadow-lg shrink-0">
               {primaryItems.map((item) => {
@@ -131,7 +131,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   <Link
                     key={item.href}
                     href={item.href}
-                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[13px] font-semibold whitespace-nowrap transition-all ${
+                    className={`inline-flex items-center gap-1.5 px-2.5 min-[88rem]:px-3.5 py-1.5 rounded-full text-[13px] font-semibold whitespace-nowrap transition-all ${
                       active
                         ? 'bg-[#a3e635] text-[#0c1116] shadow-xs'
                         : 'text-slate-600 hover:text-slate-900'
@@ -178,7 +178,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#181f26] border border-white/10 text-xs font-medium text-slate-200 hover:bg-white/10 transition-colors"
             >
               <ExternalLink className="w-3.5 h-3.5 text-[#a3e635]" />
-              <span className="xl:hidden min-[84rem]:inline">Customer</span>
+              <span className="xl:hidden min-[88rem]:inline">Customer</span>
             </Link>
             {isManager && (
               <Link

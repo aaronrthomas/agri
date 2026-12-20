@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import {
   Users,
@@ -32,11 +32,19 @@ import {
   Pie,
   Cell,
 } from 'recharts';
-import { apiRequest, ApiError } from '@/lib/api';
+import { ApiError } from '@/lib/api';
 import { useLiveRefresh } from '@/lib/useLiveRefresh';
-import { formatINR, labelize, formatDateTime } from '@/lib/format';
+import { formatINR, labelize, formatDateTime, toLocalDateTimeInput } from '@/lib/format';
+import {
+  buildOverview,
+  buildReportCsv,
+  describeRange,
+  getPeriodRange,
+  loadDashboardRecords,
+  type DashboardRecords,
+  type Period,
+} from '@/lib/overview';
 import { useAuth } from '@/context/AuthContext';
-import type { AnalyticsOverview, Booking } from '@/types';
 import {
   PageHeader,
   Card,
@@ -44,6 +52,7 @@ import {
   StatusBadge,
   LoadingState,
   ErrorState,
+  btnPrimary,
   btnSecondary,
 } from '@/components/ui';
 
@@ -56,53 +65,42 @@ const BOOKING_COLORS: Record<string, string> = {
   cancelled: '#94a3b8',
 };
 
+const PERIODS: { value: Period; label: string }[] = [
+  { value: 'today', label: 'Today' },
+  { value: 'week', label: 'This Week' },
+  { value: 'season', label: 'This Season' },
+  { value: 'all', label: 'All Time' },
+];
+
 export default function DashboardPage() {
   const { isManager } = useAuth();
-  const [data, setData] = useState<AnalyticsOverview | null>(null);
-  const [alerts, setAlerts] = useState<Booking[]>([]);
-  const [period, setPeriod] = useState<'ALL' | 'TODAY' | 'WEEK' | 'SEASON'>('ALL');
-  const [periodStats, setPeriodStats] = useState<{
-    financials?: {
-      totalRevenue?: number;
-      totalCollected?: number;
-      totalOutstandingDues?: number;
-      fuelExpenses?: number;
-      maintenanceExpenses?: number;
-      netProfit?: number;
-    };
-    bookings?: { pending?: number; completed?: number; total?: number };
-  } | null>(null);
+  const [records, setRecords] = useState<DashboardRecords | null>(null);
+  const [period, setPeriod] = useState<Period>('season');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError(null);
+  // A silent load keeps the current figures on screen while new ones arrive
+  const load = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
     try {
-      const qs = period === 'ALL' ? '' : `?preset=${period}`;
-      const [overview, mntAlerts, stats] = await Promise.all([
-        apiRequest<AnalyticsOverview>('/api/analytics/overview'),
-        apiRequest<Booking[]>('/api/alerts/maintenance'),
-        apiRequest<Record<string, unknown>>(`/api/dashboard/stats${qs}`).catch(() => null),
-      ]);
-      setData(overview);
-      setAlerts(mntAlerts);
-      setPeriodStats(stats as typeof periodStats);
+      setRecords(await loadDashboardRecords());
+      setError(null);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Failed to load dashboard analytics');
+      if (!silent) setError(err instanceof ApiError ? err.message : 'Failed to load dashboard analytics');
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
-  }, [period]);
+  }, []);
+
+  const data = useMemo(() => (records ? buildOverview(records, period) : null), [records, period]);
 
   useEffect(() => {
     if (isManager) load();
     else setLoading(false);
   }, [isManager, load]);
 
-  useLiveRefresh(() => {
-    if (isManager) load();
-  }, { intervalMs: 20000, enabled: isManager });
+  // Every refresh is ten requests, so once a minute; changes made in the app show at once
+  useLiveRefresh(() => load(true), { intervalMs: 60000, enabled: isManager });
 
   if (!isManager) {
     return (
@@ -119,8 +117,21 @@ export default function DashboardPage() {
   }
 
   if (loading) return <LoadingState label="Loading Dharti Agri Rentals analytics..." />;
-  if (error) return <ErrorState message={error} onRetry={load} />;
-  if (!data) return null;
+  if (error) return <ErrorState message={error} onRetry={() => load()} />;
+  if (!records || !data) return null;
+
+  const alerts = records.bookings.filter((b) => b.needs_rescheduling);
+  const range = getPeriodRange(period);
+
+  const downloadReport = () => {
+    // The first character tells Excel the file is UTF-8, so ₹ shows correctly
+    const url = URL.createObjectURL(new Blob(['\uFEFF' + buildReportCsv(data, period)], { type: 'text/csv;charset=utf-8' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `dharti-report-${period}-${toLocalDateTimeInput(new Date()).slice(0, 10)}.csv`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
 
   const monthlyChartData = data.monthly_revenue.map((m) => ({
     label: m.label,
@@ -143,48 +154,10 @@ export default function DashboardPage() {
     count: b.count,
   }));
 
-  const villageChartData = data.village_dues.map((v) => ({
+  const villageChartData = data.village_dues.slice(0, 8).map((v) => ({
     village: v.village,
     Outstanding: Math.round(Number(v.outstanding_paise) / 100),
   }));
-
-  const downloadReportCsv = () => {
-    const fin = periodStats?.financials;
-    const rows: string[][] = [
-      ['Dharti Agri Rentals Report', `Period: ${period}`, `Generated: ${new Date().toISOString()}`],
-      [],
-      ['Metric', 'Value'],
-      ['Total Farmers', String(data.farmer_count)],
-      ['Total Equipment', String(data.equipment_count)],
-      ['Active Bookings', String(data.active_booking_count)],
-      ['Completed Jobs', String(periodStats?.bookings?.completed ?? data.completed_job_count)],
-      ['Total Billed (INR)', String(fin?.totalRevenue ?? (Number(data.billing.billed_paise) / 100).toFixed(2))],
-      ['Total Collected (INR)', String(fin?.totalCollected ?? (Number(data.billing.collected_paise) / 100).toFixed(2))],
-      ['Outstanding Dues (INR)', String(fin?.totalOutstandingDues ?? (Number(data.billing.outstanding_paise) / 100).toFixed(2))],
-      ['Fuel Expense (INR)', String(fin?.fuelExpenses ?? (Number(data.fuel_expense_paise) / 100).toFixed(2))],
-      ['Maintenance Cost (INR)', String(fin?.maintenanceExpenses ?? (Number(data.maintenance_cost_paise) / 100).toFixed(2))],
-      [],
-      ['Village Dues', 'Outstanding (INR)'],
-      ...data.village_dues.map((v) => [v.village, (Number(v.outstanding_paise) / 100).toFixed(2)]),
-      [],
-      ['Equipment Utilization', 'Revenue (INR)', 'Hours'],
-      ...data.equipment_utilization.map((e) => [
-        e.name,
-        (Number((e as unknown as { revenue_paise?: string | number }).revenue_paise ?? 0) / 100).toFixed(2),
-        String((e as unknown as { hours?: string | number }).hours ?? 0),
-      ]),
-    ];
-    const csv = rows
-      .map((r) => r.map((cell) => `"${String(cell ?? '').replace(/"/g, '""')}"`).join(','))
-      .join('\n');
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `dharti-report-${period.toLowerCase()}-${new Date().toISOString().slice(0, 10)}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
-  };
 
   return (
     <div className="space-y-6">
@@ -192,70 +165,51 @@ export default function DashboardPage() {
         title="Dashboard"
         subtitle="Live operational metrics, fleet status, billing and alerts for Dharti Agri Rentals"
         actions={
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="inline-flex rounded-xl border border-slate-200 bg-white p-0.5 text-xs font-medium">
-              {(['ALL', 'TODAY', 'WEEK', 'SEASON'] as const).map((p) => (
-                <button
-                  key={p}
-                  type="button"
-                  onClick={() => setPeriod(p)}
-                  className={`px-3 py-1.5 rounded-lg cursor-pointer transition-colors ${
-                    period === p ? 'bg-emerald-700 text-white' : 'text-slate-600 hover:bg-slate-100'
-                  }`}
-                >
-                  {p === 'ALL' ? 'All Time' : p === 'TODAY' ? 'Today' : p === 'WEEK' ? 'This Week' : 'This Season'}
-                </button>
-              ))}
-            </div>
+          <>
             <Link href="/manager-dashboard" className={btnSecondary}>
               Manager Hub
             </Link>
             <Link href="/operator-dashboard" className={btnSecondary}>
               Operator Hub
             </Link>
-            <button type="button" onClick={downloadReportCsv} className={btnSecondary}>
-              <Download className="w-4 h-4" />
-              Export CSV
-            </button>
-            <button type="button" onClick={load} className={btnSecondary}>
+            <button type="button" onClick={() => load()} className={btnSecondary}>
               <RefreshCw className="w-4 h-4" />
               Refresh
             </button>
-          </div>
+            <button type="button" onClick={downloadReport} className={btnPrimary}>
+              <Download className="w-4 h-4" />
+              Download Report
+            </button>
+          </>
         }
       />
 
-      {period !== 'ALL' && periodStats?.financials && (
-        <Card className="px-5 py-3.5 bg-emerald-50/70 border-emerald-200">
-          <div className="flex flex-wrap items-center gap-6 text-xs text-emerald-950">
-            <span className="font-semibold uppercase tracking-wider text-emerald-800">
-              {period === 'TODAY' ? 'Today' : period === 'WEEK' ? 'This Week' : 'This Season'} Summary
-            </span>
-            <span>Revenue: <strong>₹{Number(periodStats.financials.totalRevenue ?? 0).toFixed(2)}</strong></span>
-            <span>Collected: <strong>₹{Number(periodStats.financials.totalCollected ?? 0).toFixed(2)}</strong></span>
-            <span>Outstanding: <strong>₹{Number(periodStats.financials.totalOutstandingDues ?? 0).toFixed(2)}</strong></span>
-            <span>Fuel: <strong>₹{Number(periodStats.financials.fuelExpenses ?? 0).toFixed(2)}</strong></span>
-            <span>Maintenance: <strong>₹{Number(periodStats.financials.maintenanceExpenses ?? 0).toFixed(2)}</strong></span>
-          </div>
-        </Card>
-      )}
-
-      {/* Primary KPI Grid */}
+      {/* Results for the chosen period */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2 className="font-semibold text-slate-900">{describeRange(range)}</h2>
+        <div role="group" aria-label="Period" className="flex rounded-full border border-slate-200 bg-slate-50 p-1">
+          {PERIODS.map((p) => (
+            <button
+              key={p.value}
+              type="button"
+              aria-pressed={period === p.value}
+              onClick={() => setPeriod(p.value)}
+              className={`rounded-full px-3 py-1.5 text-xs font-semibold cursor-pointer ${
+                period === p.value ? 'bg-[#a3e635] text-[#0c1116]' : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              {p.label}
+            </button>
+          ))}
+        </div>
+      </div>
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <StatCard label="Total Farmers" value={data.farmer_count} icon={Users} tone="green" hint="Registered customers" />
         <StatCard
-          label="Total Equipment"
-          value={data.equipment_count}
-          icon={Tractor}
+          label="Total Revenue"
+          value={formatINR(data.billing.billed_paise, true)}
+          icon={IndianRupee}
           tone="green"
-          hint={`${data.available_equipment_count} available · ${data.rented_equipment_count} rented`}
-        />
-        <StatCard
-          label="Active Bookings"
-          value={data.active_booking_count}
-          icon={CalendarRange}
-          tone="blue"
-          hint="Requested, confirmed & in progress"
+          hint={`${formatINR(data.billing.collected_paise, true)} collected`}
         />
         <StatCard
           label="Completed Jobs"
@@ -263,6 +217,39 @@ export default function DashboardPage() {
           icon={ClipboardCheck}
           tone="green"
           hint="Verified field work records"
+        />
+        <StatCard
+          label="Fuel Expenses"
+          value={formatINR(data.fuel_expense_paise, true)}
+          icon={Fuel}
+          tone="amber"
+          hint={`${Number(data.fuel_litres_total).toFixed(1)} L recorded`}
+        />
+        <StatCard
+          label="Maintenance Cost"
+          value={formatINR(data.maintenance_cost_paise, true)}
+          icon={Wrench}
+          tone="slate"
+          hint="Services, breakdowns & repairs"
+        />
+      </div>
+
+      {/* The business right now, whatever the period */}
+      <h2 className="font-semibold text-slate-900">Right now</h2>
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <StatCard
+          label="Outstanding Payments"
+          value={formatINR(data.billing.outstanding_paise, true)}
+          icon={Wallet}
+          tone={Number(data.billing.outstanding_paise) > 0 ? 'amber' : 'green'}
+          hint="Unpaid & partial invoice balance"
+        />
+        <StatCard
+          label="Active Bookings"
+          value={data.active_booking_count}
+          icon={CalendarRange}
+          tone="blue"
+          hint="Requested, confirmed & in progress"
         />
         <StatCard
           label="Available Equipment"
@@ -278,37 +265,13 @@ export default function DashboardPage() {
           tone={data.maintenance_equipment_count > 0 ? 'red' : 'slate'}
           hint={`${data.maintenance_alert_count} booking alert${data.maintenance_alert_count === 1 ? '' : 's'}`}
         />
+        <StatCard label="Total Farmers" value={data.farmer_count} icon={Users} tone="green" hint="Registered customers" />
         <StatCard
-          label="Total Revenue"
-          value={formatINR(data.billing.billed_paise, true)}
-          icon={IndianRupee}
+          label="Total Equipment"
+          value={data.equipment_count}
+          icon={Tractor}
           tone="green"
-          hint={`${formatINR(data.billing.collected_paise, true)} collected`}
-        />
-        <StatCard
-          label="Outstanding Payments"
-          value={formatINR(data.billing.outstanding_paise, true)}
-          icon={Wallet}
-          tone={Number(data.billing.outstanding_paise) > 0 ? 'amber' : 'green'}
-          hint="Unpaid & partial invoice balance"
-        />
-      </div>
-
-      {/* Secondary Operational KPI Row */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <StatCard
-          label="Fuel Expenses"
-          value={formatINR(data.fuel_expense_paise, true)}
-          icon={Fuel}
-          tone="amber"
-          hint={`${Number(data.fuel_litres_total).toFixed(1)} L recorded`}
-        />
-        <StatCard
-          label="Maintenance Cost"
-          value={formatINR(data.maintenance_cost_paise, true)}
-          icon={Wrench}
-          tone="slate"
-          hint="Services, breakdowns & repairs"
+          hint={`${data.available_equipment_count} available · ${data.rented_equipment_count} rented`}
         />
         <StatCard
           label="Maintenance Alerts"
@@ -464,10 +427,10 @@ export default function DashboardPage() {
         <Card className="p-5">
           <div className="mb-4">
             <h2 className="font-semibold text-slate-900">Booking Status Breakdown</h2>
-            <p className="text-xs text-slate-500">All-time rental requests by workflow stage</p>
+            <p className="text-xs text-slate-500">{range.label}: bookings by start date and stage</p>
           </div>
-          {bookingChartData.length === 0 ? (
-            <div className="h-60 flex items-center justify-center text-sm text-slate-400">No bookings yet</div>
+          {bookingChartData.every((b) => b.count === 0) ? (
+            <div className="h-60 flex items-center justify-center text-sm text-slate-400">No bookings in this period</div>
           ) : (
             <div className="h-60">
               <ResponsiveContainer width="100%" height="100%">
@@ -489,8 +452,8 @@ export default function DashboardPage() {
 
         <Card className="p-5">
           <div className="mb-4">
-            <h2 className="font-semibold text-slate-900">Village-wise Outstanding Dues</h2>
-            <p className="text-xs text-slate-500">Pending khata balances grouped by village (₹)</p>
+            <h2 className="font-semibold text-slate-900">Money Owed by Village (Today)</h2>
+            <p className="text-xs text-slate-500">The 8 villages that owe the most (₹). The report lists all of them.</p>
           </div>
           {villageChartData.length === 0 ? (
             <div className="h-60 flex items-center justify-center text-sm text-emerald-700 font-medium">
@@ -516,8 +479,8 @@ export default function DashboardPage() {
       <Card className="overflow-hidden">
         <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between">
           <div>
-            <h2 className="font-semibold text-slate-900">Equipment Utilization &amp; Profitability</h2>
-            <p className="text-xs text-slate-500">Completed jobs, billable hours, revenue and fuel expenses per machine</p>
+            <h2 className="font-semibold text-slate-900">Income and Cost per Machine</h2>
+            <p className="text-xs text-slate-500">{range.label}: what each machine earned, what it cost in diesel and repairs, and how busy it was</p>
           </div>
           <Link href="/equipment" className="text-xs font-medium text-emerald-700 hover:underline">
             Manage Fleet
@@ -530,29 +493,44 @@ export default function DashboardPage() {
                 <th className="px-6 py-3">Machine</th>
                 <th className="px-4 py-3">Category</th>
                 <th className="px-4 py-3">Status</th>
-                <th className="px-4 py-3 text-right">Engine Hrs</th>
-                <th className="px-4 py-3 text-right">Jobs Done</th>
-                <th className="px-4 py-3 text-right">Billable Hrs</th>
-                <th className="px-4 py-3 text-right">Revenue</th>
-                <th className="px-6 py-3 text-right">Fuel Cost</th>
+                <th className="px-4 py-3 text-right">Jobs</th>
+                <th className="px-4 py-3 text-right">Hours</th>
+                <th className="px-4 py-3 text-right">Days Worked</th>
+                <th className="px-4 py-3 text-right">Income</th>
+                <th className="px-4 py-3 text-right">Diesel</th>
+                <th className="px-4 py-3 text-right">Repairs</th>
+                <th className="px-6 py-3 text-right">Income − Cost</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {data.equipment_utilization.map((eq) => (
                 <tr key={eq.id} className="hover:bg-emerald-50/30">
-                  <td className="px-6 py-3 font-medium text-slate-900">{eq.name}</td>
+                  <td className="px-6 py-3 font-medium text-slate-900">
+                    {eq.name}
+                    <p className="text-xs font-normal text-slate-500">{Number(eq.engine_hours).toFixed(1)} engine hrs</p>
+                  </td>
                   <td className="px-4 py-3 text-slate-600">{labelize(eq.category)}</td>
                   <td className="px-4 py-3">
                     <StatusBadge status={eq.status} />
                   </td>
-                  <td className="px-4 py-3 text-right tabular-nums text-slate-700">{Number(eq.engine_hours).toFixed(1)}</td>
                   <td className="px-4 py-3 text-right tabular-nums text-slate-700">{eq.jobs_completed}</td>
                   <td className="px-4 py-3 text-right tabular-nums text-slate-700">{Number(eq.hours_worked).toFixed(1)}</td>
-                  <td className="px-4 py-3 text-right tabular-nums font-medium text-emerald-700">
-                    {formatINR(eq.revenue_paise, true)}
+                  <td className="px-4 py-3 text-right tabular-nums text-slate-700">
+                    {eq.days_worked === 0 ? (
+                      <StatusBadge status="inactive" label="Idle" />
+                    ) : (
+                      `${eq.days_worked} of ${data.period_days}`
+                    )}
                   </td>
-                  <td className="px-6 py-3 text-right tabular-nums text-amber-700">
-                    {formatINR(eq.fuel_cost_paise, true)}
+                  <td className="px-4 py-3 text-right tabular-nums text-slate-700">{formatINR(eq.revenue_paise, true)}</td>
+                  <td className="px-4 py-3 text-right tabular-nums text-slate-700">{formatINR(eq.fuel_cost_paise, true)}</td>
+                  <td className="px-4 py-3 text-right tabular-nums text-slate-700">{formatINR(eq.maintenance_cost_paise, true)}</td>
+                  <td
+                    className={`px-6 py-3 text-right tabular-nums font-medium ${
+                      Number(eq.profit_paise) < 0 ? 'text-rose-700' : 'text-emerald-700'
+                    }`}
+                  >
+                    {formatINR(eq.profit_paise, true)}
                   </td>
                 </tr>
               ))}
