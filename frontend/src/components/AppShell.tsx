@@ -44,13 +44,13 @@ interface NavItem {
 
 const NAV_ITEMS: NavItem[] = [
   { href: '/dashboard', label: 'Dashboard', icon: LayoutDashboard, roles: ['owner', 'manager'], primary: true },
-  { href: '/manager-dashboard', label: 'Manager Hub', icon: Compass, roles: ['owner', 'manager'], primary: true },
-  { href: '/operator-dashboard', label: 'Operator Hub', icon: Gauge, roles: ['owner', 'manager', 'operator'], primary: true },
   { href: '/bookings', label: 'Bookings', icon: CalendarRange, roles: ['owner', 'manager', 'staff', 'operator'], primary: true },
   { href: '/invoices', label: 'Invoices', icon: FileText, roles: ['owner', 'manager', 'staff'], primary: true },
   { href: '/payments', label: 'Payments', icon: IndianRupee, roles: ['owner', 'manager', 'staff'], primary: true },
   { href: '/farmers', label: 'Farmers', icon: Users, roles: ['owner', 'manager', 'staff'], primary: true },
   { href: '/equipment', label: 'Fleet', icon: Tractor, roles: ['owner', 'manager', 'staff', 'operator'], primary: true },
+  { href: '/manager-dashboard', label: 'Manager Hub', icon: Compass, roles: ['owner', 'manager'] },
+  { href: '/operator-dashboard', label: 'Operator Hub', icon: Gauge, roles: ['owner', 'manager', 'operator'] },
   { href: '/fields', label: 'Fields', icon: MapPin, roles: ['owner', 'manager', 'staff'] },
   { href: '/operators', label: 'Operators', icon: HardHat, roles: ['owner', 'manager', 'staff'] },
   { href: '/operator-pay', label: 'Operator Pay', icon: Wallet, roles: ['owner', 'manager', 'staff'] },
@@ -122,16 +122,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           {/* Center: Floating White Pill Primary Nav + Dark Icon Pills */}
           <nav
             aria-label="Primary navigation"
-            className="hidden xl:flex items-center gap-2 min-w-0"
+            className="hidden xl:flex flex-1 items-center justify-center gap-2 min-w-0 overflow-x-auto px-2"
           >
-            <div className="flex items-center bg-white rounded-full p-1 shadow-lg">
+            <div className="flex items-center bg-white rounded-full p-1 shadow-lg shrink-0">
               {primaryItems.map((item) => {
                 const active = pathname === item.href || pathname.startsWith(item.href + '/');
                 return (
                   <Link
                     key={item.href}
                     href={item.href}
-                    className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-[13px] font-semibold whitespace-nowrap transition-all ${
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[13px] font-semibold whitespace-nowrap transition-all ${
                       active
                         ? 'bg-[#a3e635] text-[#0c1116] shadow-xs'
                         : 'text-slate-600 hover:text-slate-900'
@@ -144,7 +144,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               })}
             </div>
 
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-1 shrink-0">
               {secondaryItems.map((item) => {
                 const active = pathname === item.href || pathname.startsWith(item.href + '/');
                 const Icon = item.icon;
@@ -154,13 +154,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                     href={item.href}
                     title={item.label}
                     aria-label={item.label}
-                    className={`relative w-9 h-9 rounded-full border flex items-center justify-center transition-all ${
+                    className={`relative w-8 h-8 rounded-full border shrink-0 flex items-center justify-center transition-all ${
                       active
                         ? 'bg-[#a3e635] border-[#a3e635] text-[#0c1116]'
                         : 'bg-[#181f26] border-white/10 text-slate-300 hover:text-white hover:bg-white/10'
                     }`}
                   >
-                    <Icon className="w-4 h-4" />
+                    <Icon className="w-3.5 h-3.5" />
                     {item.href === '/maintenance' && alertCount > 0 && (
                       <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-amber-400 border-2 border-[#0c1116]" />
                     )}
