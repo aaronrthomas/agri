@@ -1,3 +1,5 @@
+import { emitDataChanged } from './useLiveRefresh';
+
 export const API_BASE_URL = (
   process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000'
 ).replace(/\/+$/, '');
@@ -560,6 +562,9 @@ async function rawFetch<T>(path: string, opts: RequestOptions = {}): Promise<Bac
     throw new ApiError(res.status, [message, ...details].join(' — '), json?.errors);
   }
 
+  if (method !== 'GET' && path !== '/api/auth/login') {
+    emitDataChanged(path);
+  }
   return json || {};
 }
 

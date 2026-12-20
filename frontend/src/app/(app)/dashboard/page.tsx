@@ -33,6 +33,7 @@ import {
   Cell,
 } from 'recharts';
 import { ApiError } from '@/lib/api';
+import { useLiveRefresh } from '@/lib/useLiveRefresh';
 import { formatINR, labelize, formatDateTime, toLocalDateTimeInput } from '@/lib/format';
 import {
   buildOverview,
@@ -78,15 +79,16 @@ export default function DashboardPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError(null);
+  // A silent load keeps the current figures on screen while new ones arrive
+  const load = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
     try {
       setRecords(await loadDashboardRecords());
+      setError(null);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Failed to load dashboard analytics');
+      if (!silent) setError(err instanceof ApiError ? err.message : 'Failed to load dashboard analytics');
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, []);
 
@@ -96,6 +98,9 @@ export default function DashboardPage() {
     if (isManager) load();
     else setLoading(false);
   }, [isManager, load]);
+
+  // Every refresh is ten requests, so once a minute; changes made in the app show at once
+  useLiveRefresh(() => load(true), { intervalMs: 60000, enabled: isManager });
 
   if (!isManager) {
     return (
@@ -112,7 +117,7 @@ export default function DashboardPage() {
   }
 
   if (loading) return <LoadingState label="Loading Dharti Agri Rentals analytics..." />;
-  if (error) return <ErrorState message={error} onRetry={load} />;
+  if (error) return <ErrorState message={error} onRetry={() => load()} />;
   if (!records || !data) return null;
 
   const alerts = records.bookings.filter((b) => b.needs_rescheduling);
@@ -161,7 +166,13 @@ export default function DashboardPage() {
         subtitle="Live operational metrics, fleet status, billing and alerts for Dharti Agri Rentals"
         actions={
           <>
-            <button type="button" onClick={load} className={btnSecondary}>
+            <Link href="/manager-dashboard" className={btnSecondary}>
+              Manager Hub
+            </Link>
+            <Link href="/operator-dashboard" className={btnSecondary}>
+              Operator Hub
+            </Link>
+            <button type="button" onClick={() => load()} className={btnSecondary}>
               <RefreshCw className="w-4 h-4" />
               Refresh
             </button>
