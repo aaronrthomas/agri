@@ -33,6 +33,7 @@ import {
   Cell,
 } from 'recharts';
 import { apiRequest, ApiError } from '@/lib/api';
+import { useLiveRefresh } from '@/lib/useLiveRefresh';
 import { formatINR, labelize, formatDateTime } from '@/lib/format';
 import { useAuth } from '@/context/AuthContext';
 import type { AnalyticsOverview, Booking } from '@/types';
@@ -98,6 +99,10 @@ export default function DashboardPage() {
     if (isManager) load();
     else setLoading(false);
   }, [isManager, load]);
+
+  useLiveRefresh(() => {
+    if (isManager) load();
+  }, { intervalMs: 20000, enabled: isManager });
 
   if (!isManager) {
     return (
@@ -202,6 +207,12 @@ export default function DashboardPage() {
                 </button>
               ))}
             </div>
+            <Link href="/manager-dashboard" className={btnSecondary}>
+              Manager Hub
+            </Link>
+            <Link href="/operator-dashboard" className={btnSecondary}>
+              Operator Hub
+            </Link>
             <button type="button" onClick={downloadReportCsv} className={btnSecondary}>
               <Download className="w-4 h-4" />
               Export CSV

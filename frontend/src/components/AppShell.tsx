@@ -27,6 +27,8 @@ import {
   Landmark,
   Wallet,
   Route,
+  Gauge,
+  Compass,
 } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import { apiRequest } from '@/lib/api';
@@ -42,6 +44,8 @@ interface NavItem {
 
 const NAV_ITEMS: NavItem[] = [
   { href: '/dashboard', label: 'Dashboard', icon: LayoutDashboard, roles: ['owner', 'manager'], primary: true },
+  { href: '/manager-dashboard', label: 'Manager Hub', icon: Compass, roles: ['owner', 'manager'], primary: true },
+  { href: '/operator-dashboard', label: 'Operator Hub', icon: Gauge, roles: ['owner', 'manager', 'operator'], primary: true },
   { href: '/bookings', label: 'Bookings', icon: CalendarRange, roles: ['owner', 'manager', 'staff', 'operator'], primary: true },
   { href: '/invoices', label: 'Invoices', icon: FileText, roles: ['owner', 'manager', 'staff'], primary: true },
   { href: '/payments', label: 'Payments', icon: IndianRupee, roles: ['owner', 'manager', 'staff'], primary: true },
