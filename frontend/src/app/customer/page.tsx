@@ -667,44 +667,8 @@ export default function CustomerPortalPage() {
           ) : null}
         </div>
 
-        {/* High-Contrast Rounded White Bottom Sheet with Dark Centered Notch Tabs */}
-        <section className="relative bg-white text-slate-900 rounded-[32px] pt-10 px-4 sm:px-7 pb-7 shadow-2xl">
-          {/* Notch Tab Bar */}
-          <div className="absolute -top-5 left-1/2 -translate-x-1/2 bg-[#0c1116] rounded-full p-1.5 flex items-center gap-1 shadow-xl border border-white/10">
-            {(
-              [
-                { id: 'catalog', label: 'All Services', count: services.length },
-                { id: 'book', label: 'Book', count: null },
-                { id: 'bookings', label: 'Bookings', count: bookings.length },
-                { id: 'bills', label: 'Bills', count: invoices.length },
-              ] as const
-            ).map((item) => {
-              const active = tab === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => setTab(item.id)}
-                  className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition-all cursor-pointer ${
-                    active
-                      ? 'bg-[#a3e635] text-[#0c1116]'
-                      : 'text-slate-300 hover:text-white'
-                  }`}
-                >
-                  <span>{item.label}</span>
-                  {item.count !== null ? (
-                    <span
-                      className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold ${
-                        active ? 'bg-[#0c1116]/15 text-[#0c1116]' : 'bg-white/15 text-white'
-                      }`}
-                    >
-                      {item.count}
-                    </span>
-                  ) : null}
-                </button>
-              );
-            })}
-          </div>
+        {/* High-Contrast Rounded White Bottom Sheet */}
+        <section className="relative bg-white text-slate-900 rounded-[32px] pt-7 px-4 sm:px-7 pb-7 shadow-2xl">
 
           {/* CATALOG SPLIT VIEW */}
           {tab === 'catalog' ? (
