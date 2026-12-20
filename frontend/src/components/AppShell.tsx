@@ -24,8 +24,9 @@ import {
   Sprout,
   Bell,
   ExternalLink,
-  Banknote,
   Landmark,
+  Wallet,
+  Route,
 } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import { apiRequest } from '@/lib/api';
@@ -48,13 +49,14 @@ const NAV_ITEMS: NavItem[] = [
   { href: '/equipment', label: 'Fleet', icon: Tractor, roles: ['owner', 'manager', 'staff', 'operator'], primary: true },
   { href: '/fields', label: 'Fields', icon: MapPin, roles: ['owner', 'manager', 'staff'] },
   { href: '/operators', label: 'Operators', icon: HardHat, roles: ['owner', 'manager', 'staff'] },
-  { href: '/operator-pay', label: 'Operator Pay', icon: Banknote, roles: ['owner', 'manager', 'staff'] },
+  { href: '/operator-pay', label: 'Operator Pay', icon: Wallet, roles: ['owner', 'manager', 'staff'] },
+  { href: '/subsidies', label: 'Subsidies', icon: Landmark, roles: ['owner', 'staff'] },
+  { href: '/rates-travel', label: 'Rates & Travel', icon: Route, roles: ['owner', 'manager'] },
   { href: '/jobs', label: 'Jobs', icon: ClipboardCheck, roles: ['owner', 'manager', 'staff', 'operator'] },
   { href: '/fuel', label: 'Fuel Logs', icon: Fuel, roles: ['owner', 'manager', 'staff', 'operator'] },
   { href: '/maintenance', label: 'Maintenance', icon: Wrench, roles: ['owner', 'manager', 'staff'] },
   { href: '/tools', label: 'Small Tools', icon: Hammer, roles: ['owner', 'manager', 'staff'] },
   { href: '/inventory', label: 'Spare Parts', icon: Package, roles: ['owner', 'manager', 'staff'] },
-  { href: '/subsidies', label: 'Subsidy Claims', icon: Landmark, roles: ['owner', 'staff'] },
   { href: '/users', label: 'Users & Roles', icon: ShieldCheck, roles: ['owner'] },
 ];
 
@@ -125,7 +127,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   <Link
                     key={item.href}
                     href={item.href}
-                    className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-[13px] font-semibold whitespace-nowrap transition-all ${
+                    className={`inline-flex items-center gap-1.5 px-2.5 min-[88rem]:px-3.5 py-1.5 rounded-full text-[13px] font-semibold whitespace-nowrap transition-all ${
                       active
                         ? 'bg-[#a3e635] text-[#0c1116] shadow-xs'
                         : 'text-slate-600 hover:text-slate-900'
@@ -172,7 +174,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#181f26] border border-white/10 text-xs font-medium text-slate-200 hover:bg-white/10 transition-colors"
             >
               <ExternalLink className="w-3.5 h-3.5 text-[#a3e635]" />
-              <span className="xl:hidden min-[84rem]:inline">Customer</span>
+              <span className="xl:hidden min-[88rem]:inline">Customer</span>
             </Link>
             {isManager && (
               <Link
